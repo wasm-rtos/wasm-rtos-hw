@@ -31,7 +31,7 @@ hw_i2c_add_bus("i2c0", 0, 400000);
   implements it; a scheduler of your own can too, and `single/` is a simple
   host that runs programs one at a time with no scheduler at all.
 - **Binding is the library's.** `hw_driver_resolve` answers a program's
-  device imports for `wm_instantiate`; a host adds only its own calls.
+  device imports for `wm_instance_new`; a host adds only its own calls.
 
 ## Building
 
@@ -55,7 +55,7 @@ devices' imports, constants and helpers, nothing of an operating system.
 The [mini-os example](https://github.com/wasm-rtos/wasm-rtos-examples/tree/main/mini-os)
 in wasm-rtos-examples runs a program that blinks a pin, waits for a button
 and prints through WASI, with no kernel: `hw_single_init`, the board's
-ports, `wm_instantiate` with `hw_single_resolve`, and a loop of fuel
+ports, `wm_instance_new` in a store with `hw_single_resolve`, and a loop of fuel
 slices that calls `hw_drivers_poll`. On AVR it takes 48 KB of flash and
 1.4 KB of static RAM (39 KB and 0.9 KB without WASI): more than an Arduino
 Uno's 32 KB, so on 8-bit boards it is for an ATmega2560 or larger.

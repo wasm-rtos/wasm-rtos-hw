@@ -194,7 +194,7 @@ const HwDriverCall* hw_driver_find_call(const char* interface, uint32_t interfac
 int hw_signature(const char* signature, uint8_t params[16], uint32_t* out_param_count, uint8_t* out_result,
                  uint32_t* out_result_count);
 /*
- * A resolver for wm_instantiate (wm.h) for a host of its own: binds the
+ * A resolver for wm_instance_new (wm.h) for a host of its own: binds the
  * devices' imports to their drivers' calls, each made into an interpreter
  * function once and kept until hw_drivers_shutdown. Any other import, and
  * a device call no driver has, is left unbound (calling it traps).

@@ -5,7 +5,7 @@
  *
  *   hw_single_init(now_ms, idle);
  *   ... register ports and devices ...
- *   wm_instantiate(&instance, module, runtime, hw_single_resolve, NULL);
+ *   wm_instance_new(&instance, store, module, runtime, hw_single_resolve, NULL);
  *   hw_single_enter(1, runtime, wm_instance_memory(instance));
  *   result = wm_call(runtime, entry, NULL, NULL);    (or in slices of fuel)
  *   hw_single_leave(1);                               (the program ended: its devices close)
@@ -413,7 +413,7 @@ static HW_HOST_FUNCTION(hw_single_wait_any)
     }
 }
 
-/* The devices' imports, and handle-close and wait-any, for wm_instantiate. */
+/* The devices' imports, and handle-close and wait-any, for wm_instance_new. */
 WmResult hw_single_resolve(void* context, const char* module, uint32_t module_length, const char* name,
                            uint32_t name_length, uint8_t kind, WmExtern* out)
 {

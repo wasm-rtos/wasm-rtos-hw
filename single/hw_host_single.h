@@ -16,7 +16,7 @@ void hw_single_init(uint32_t (*now_ms)(void), void (*idle)(void));
 void hw_single_enter(uint32_t task, WmRuntime* runtime, WmMemory* memory);
 /* The program ended: its devices close and its transfers end. */
 void hw_single_leave(uint32_t task);
-/* A resolver for wm_instantiate: the devices' imports, handle-close and wait-any. */
+/* A resolver for wm_instance_new: the devices' imports, handle-close and wait-any. */
 WmResult hw_single_resolve(void* context, const char* module, uint32_t module_length, const char* name,
                            uint32_t name_length, uint8_t kind, WmExtern* out);
 /* Everything given back. */
