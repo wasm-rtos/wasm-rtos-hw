@@ -40,7 +40,9 @@ submodule in `hw/`.
 driver, for a host that has none.
 
 Programs include [`include/wasm-rtos-hw.h`](include/wasm-rtos-hw.h): the
-devices' imports, constants and helpers, nothing of an operating system.
+devices' imports and constants, nothing of an operating system. Helpers for
+chips and buses (DS18B20, WS2812, NEC infrared, register reads) are in
+[wasm-rtos-libraries](https://github.com/wasm-rtos/wasm-rtos-libraries).
 
 ### A mini OS: the interpreter, the devices and the simple host
 
