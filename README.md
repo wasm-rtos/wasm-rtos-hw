@@ -442,6 +442,14 @@ handle is waited for with `wr_wait_any` and given back with `wr_close`.
 Programs that use them are in
 [wasm-rtos-examples](https://github.com/wasm-rtos/wasm-rtos-examples).
 
+```c
+#define WR_WAIT_FOREVER 0xFFFFFFFFu
+/* The index of the first ready handle: a watched pin that had an edge, an input device with events, a serial
+ * port with bytes, a counter outside its window, and the operating system's objects. Takes nothing. */
+int32_t wr_wait_any(const int32_t* handles, uint32_t count, uint32_t timeout_ms);
+int32_t wr_close(int32_t handle);   /* the device goes back; every handle closes when the program ends */
+```
+
 ### Pins
 
 Example: [`pins.c`](https://github.com/wasm-rtos/wasm-rtos-examples/blob/main/programs/pins.c).
