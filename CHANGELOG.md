@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Helpers for chips and buses move to wasm-rtos-libraries**
+  (`devices/wasm-rtos-devices.h`): `wr_i2c_write`, `wr_i2c_read`,
+  `wr_i2c_write_read`, `wr_spi_write`, `wr_spi_transfer`,
+  `wr_uart_write_all`, `wr_ws2812_show`, `wr_nec_encode`, `wr_nec_decode`,
+  `wr_onewire_crc8`, `wr_onewire_write_read`, `wr_ds18b20_read`. The ABI's
+  calls and constants (`WR_NEC_ITEMS`, `WR_NEC_CARRIER_HZ`) stay.
 - The devices of wasm-rtos as a library of their own (wasm-rtos decision
   14): moved out of the kernel with the prefix `hw_`, nothing they do
   changed. What they need from an operating system is `hw_host.h`.
