@@ -50,8 +50,8 @@ The [mini-os example](https://github.com/wasm-rtos/wasm-rtos-examples/tree/main/
 in wasm-rtos-examples runs a program that blinks a pin, waits for a button
 and prints through WASI, with no kernel: `hw_single_init`, the board's
 ports, `wm_instance_new` in a store with `hw_single_resolve`, and a loop of fuel
-slices that calls `hw_drivers_poll`. On AVR it takes 48 KB of flash and
-1.4 KB of static RAM (39 KB and 0.9 KB without WASI): more than an Arduino
+slices that calls `hw_drivers_poll`. On AVR it takes 49.1 KB of flash and
+1.4 KB of static RAM (40.1 KB and 0.9 KB without WASI): more than an Arduino
 Uno's 32 KB, so on 8-bit boards it is for an ATmega2560 or larger.
 
 ## API
