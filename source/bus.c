@@ -4,7 +4,7 @@
  * code) and run whole transactions; the platform's port moves the bytes.
  */
 
-#include "hw_driver.h"
+#include "hw_internal.h"
 
 
 #include <stdlib.h>

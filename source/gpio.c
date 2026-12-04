@@ -3,7 +3,7 @@
  * The library knows no hardware; the platform's HwGpioPort drives the pins.
  */
 
-#include "hw_driver.h"
+#include "hw_internal.h"
 
 #include <stdlib.h>
 #include <string.h>

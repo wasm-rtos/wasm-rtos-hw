@@ -5,7 +5,7 @@
  * points, or by the library reading the count every HW_COUNTER_POLL_MS.
  */
 
-#include "hw_driver.h"
+#include "hw_internal.h"
 
 #include <stdlib.h>
 #include <string.h>

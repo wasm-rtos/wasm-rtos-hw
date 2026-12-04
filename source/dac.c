@@ -3,7 +3,7 @@
  * A channel named like a GPIO pin takes that pin while it is open.
  */
 
-#include "hw_driver.h"
+#include "hw_internal.h"
 
 #include <stdlib.h>
 #include <string.h>

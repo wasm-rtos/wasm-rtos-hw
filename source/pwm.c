@@ -4,7 +4,7 @@
  * (fully on), so a program means the same on every chip.
  */
 
-#include "hw_driver.h"
+#include "hw_internal.h"
 
 #include <string.h>
 
