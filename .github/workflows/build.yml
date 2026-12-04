@@ -36,11 +36,11 @@ jobs:
             for system in 1 0; do
               for file in *.c; do
                 $cc -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Werror -DHW_HAS_SYSTEM=$system \
-                  -I"$RUNNER_TEMP/vm/source" -c "$file" -o "$RUNNER_TEMP/$file.o" || exit 1
+                  -I"$RUNNER_TEMP/vm/include" -c "$file" -o "$RUNNER_TEMP/$file.o" || exit 1
               done
             done
             $cc -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Werror -DHW_HAS_SYSTEM=0 \
-              -I"$RUNNER_TEMP/vm/source" -c single/hw_host_single.c -o "$RUNNER_TEMP/single.o" || exit 1
+              -I"$RUNNER_TEMP/vm/include" -c single/hw_host_single.c -o "$RUNNER_TEMP/single.o" || exit 1
             echo "ok   $cc"
           done
 
@@ -50,7 +50,7 @@ jobs:
         run: |
           cd test/single
           cc -std=c11 -D_POSIX_C_SOURCE=200809L -O1 -g -fsanitize=address,undefined -Wall -Wextra -Werror \
-            -Wno-unused-parameter -DHW_HAS_SYSTEM=0 -I"$RUNNER_TEMP/vm/source" -I../.. \
+            -Wno-unused-parameter -DHW_HAS_SYSTEM=0 -I"$RUNNER_TEMP/vm/include" -I../.. \
             main.c ../../*.c ../../single/*.c "$RUNNER_TEMP"/vm/source/wm_*.c -lm -o "$RUNNER_TEMP/single"
           "$RUNNER_TEMP/single"
 
@@ -60,6 +60,6 @@ jobs:
           sudo apt-get install -y gcc-avr avr-libc >/dev/null
           for file in *.c single/*.c; do
             avr-gcc -mmcu=atmega328p -Os -std=gnu99 -Wall -Wextra -Werror -Wno-unused-parameter -DHW_HAS_SYSTEM=0 \
-              -I"$RUNNER_TEMP/vm/source" -I. -c "$file" -o "$RUNNER_TEMP/avr.o" || exit 1
+              -I"$RUNNER_TEMP/vm/include" -I. -c "$file" -o "$RUNNER_TEMP/avr.o" || exit 1
           done
           echo "ok   avr-gcc"
