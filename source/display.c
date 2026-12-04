@@ -3,7 +3,7 @@
  * time. The library knows no panel; the platform's HwDisplayPort draws.
  */
 
-#include "hw_driver.h"
+#include "hw_internal.h"
 
 #include <string.h>
 

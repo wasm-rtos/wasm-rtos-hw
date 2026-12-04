@@ -16,7 +16,7 @@
  * Besides the devices' calls, programs get handle-close and wait-any for
  * the devices' handles (hw_single_resolve).
  */
-#include "hw_host_single.h"
+#include "../include/hw_host_single.h"
 
 #include <stdlib.h>
 #include <string.h>

@@ -12,7 +12,7 @@
  * -WR_EUNSUPPORTED.
  */
 
-#include "hw_internal.h"
+#include "hw_host.h"
 
 /* ABI error codes; the calls return their negatives. Keep in sync with wasm-rtos.h. */
 enum

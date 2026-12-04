@@ -8,7 +8,7 @@
  * 8-bit board. See hw_host_single.c.
  */
 
-#include "../hw_driver.h"
+#include "hw_driver.h"
 
 /* now_ms: a millisecond clock; idle: what to do while a call waits (NULL: spin). */
 void hw_single_init(uint32_t (*now_ms)(void), void (*idle)(void));

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Three folders, by who includes what**: `include/` is all a board or a
+  host includes (`hw.h`, `hw_driver.h`, `hw_host.h`, `hw_host_single.h`,
+  from `single/`); `source/` the devices, built and never included, with
+  their own `hw_internal.h` and `hw_isr.h`; `program/wasm-rtos-hw.h` (was
+  `include/`) what programs include. Builds take `source/*.c` and
+  `-I include`. `hw_driver.h` no longer brings `hw_internal.h` and
+  `hw_isr.h` with it: drivers of one's own see only the public headers.
+  Nothing else changed: names, the ABI, the object code.
+
 - **Helpers for chips and buses move to wasm-rtos-libraries**
   (`devices/wasm-rtos-devices.h`): `wr_i2c_write`, `wr_i2c_read`,
   `wr_i2c_write_read`, `wr_spi_write`, `wr_spi_transfer`,

@@ -27,10 +27,13 @@ operating system.
 
 ## Building
 
-Add the files to your build next to the interpreter:
+Three folders: `include/` is all a board or a host includes (`hw.h`,
+and `hw_driver.h`, `hw_host.h`, `hw_host_single.h` when it uses them);
+`source/` is the devices, built and never included; `program/` is what
+programs include. Add the sources to your build next to the interpreter:
 
 ```sh
-cc -std=c11 -I<path to wasm-rtos-vm>/source -c *.c
+cc -std=c11 -I include -I<path to wasm-rtos-vm>/include -c source/*.c
 ```
 
 With the wasm-rtos kernel nothing more is needed: it has this library as a
@@ -39,7 +42,7 @@ submodule in `hw/`.
 `HW_HAS_SYSTEM=0` leaves saving the whole system (deep sleep) out of every
 driver, for a host that has none.
 
-Programs include [`include/wasm-rtos-hw.h`](include/wasm-rtos-hw.h): the
+Programs include [`program/wasm-rtos-hw.h`](program/wasm-rtos-hw.h): the
 devices' imports and constants, nothing of an operating system. Helpers for
 chips and buses (DS18B20, WS2812, NEC infrared, register reads) are in
 [wasm-rtos-libraries](https://github.com/wasm-rtos/wasm-rtos-libraries).
@@ -431,7 +434,7 @@ void     hw_counter_event(uint32_t unit);   /* from its interrupt handler: the c
 ## Program interface
 
 What a program calls of the devices, for C and C++ in
-[`include/wasm-rtos-hw.h`](include/wasm-rtos-hw.h) (the operating system's
+[`program/wasm-rtos-hw.h`](program/wasm-rtos-hw.h) (the operating system's
 `wasm-rtos.h` includes it). A device has a name of the board's (`"led"`,
 `"i2c0"`, `"main"`), never a pin number, so a program runs on every board
 that has it: a name the board does not have is `-WR_ENOTFOUND`, a kind of
@@ -815,14 +818,16 @@ each port.
 
 | File | |
 |---|---|
-| `hw.h` | ports and registration, for a board |
-| `hw_driver.h` | drivers: their calls, the registry, what every driver's calls share |
-| `hw_host.h` | what the devices need from the operating system |
-| `single/hw_host_single.h` | a simple host: one program at a time, no scheduler |
+| `include/hw.h` | ports and registration, for a board |
+| `include/hw_driver.h` | drivers: their calls, the registry, what every driver's calls share |
+| `include/hw_host.h` | what the devices need from the operating system |
+| `include/hw_host_single.h` | a simple host: one program at a time, no scheduler |
+| `source/` | the devices: a file each, and the driver registry (`hw_driver.c`) |
+| `source/hw_isr.h` | flags and counters interrupt handlers set |
+| `source/hw_internal.h` | what one device file calls in another |
+| `single/hw_host_single.c` | the simple host, built instead of an operating system |
 | `test/single/` | the simple host's test |
-| `include/wasm-rtos-hw.h` | for programs: the devices' imports |
-| `hw_isr.h` | flags and counters interrupt handlers set |
-| `hw_internal.h` | what one device file calls in another |
+| `program/wasm-rtos-hw.h` | for programs: the devices' imports |
 | `docs/api-1.0.txt` | the public names at 1.0, checked by `tools/check-api.py` |
 
 ## License

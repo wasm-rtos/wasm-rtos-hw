@@ -5,7 +5,7 @@
  * timings the platform gave, so every program feels the same.
  */
 
-#include "hw_driver.h"
+#include "hw_internal.h"
 
 #include <stdlib.h>
 #include <string.h>

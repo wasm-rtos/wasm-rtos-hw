@@ -3,7 +3,7 @@
  * name, properties, ABI errors, names from a program's memory.
  */
 
-#include "hw_driver.h"
+#include "hw_internal.h"
 
 #include <stdlib.h>
 

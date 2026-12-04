@@ -4,15 +4,15 @@
  * pins are pretend, and the button is pressed once while the program waits
  * for it. The same system, explained, is the mini OS of wasm-rtos-examples.
  *
- * Built with the devices' sources, single/hw_host_single.c and the
- * interpreter's source/wm_*.c, with -DHW_HAS_SYSTEM=0 (CI; build.sh remakes
- * blink.wasm.h).
+ * Built with the devices (source/), single/hw_host_single.c and the
+ * interpreter's source/wm_*.c, -I include and the interpreter's include/,
+ * with -DHW_HAS_SYSTEM=0 (CI; build.sh remakes blink.wasm.h).
  */
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
 
-#include "single/hw_host_single.h"
+#include "hw_host_single.h"
 #include "wm_wasi.h"
 #define BLINK_SECTION
 #include "blink.wasm.h"

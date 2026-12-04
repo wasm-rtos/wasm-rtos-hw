@@ -1,6 +1,6 @@
 # The public API at 1.0, by header (tools/check-api.py). Names are only added.
 
-# hw.h
+# include/hw.h
 HW_ADC_MAX
 HW_ADC_NAME_MAX
 HW_BUS_I2C
@@ -201,7 +201,7 @@ hw_uart_port_set
 hw_uart_receive
 hw_uart_writable
 
-# hw_driver.h
+# include/hw_driver.h
 HW_ABI_NAME_MAX
 HW_ABI_UNUSED
 HW_GUEST_BUFFER_ERROR
@@ -262,7 +262,7 @@ hw_signature
 uint32_t
 uint8_t
 
-# hw_host.h
+# include/hw_host.h
 HW_GUEST_IN
 HW_GUEST_OUT
 HW_HOST_ARG
@@ -333,7 +333,7 @@ wm_memory_read
 wm_memory_write
 wm_trap
 
-# single/hw_host_single.h
+# include/hw_host_single.h
 hw_single_enter
 hw_single_init
 hw_single_leave

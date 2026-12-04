@@ -258,6 +258,6 @@ wasm-rtos-examples is the whole of a system with it.
 
 A port's interrupt handler calls the library (`hw_gpio_edge`,
 `hw_uart_receive` and the others), which records it in values of
-`hw_isr.h`: C11 atomics where the compiler has them, a section with
+`source/hw_isr.h`: C11 atomics where the compiler has them, a section with
 interrupts off on AVR. A port with another way to keep its handlers out
 defines `HW_ISR_ENTER()` and `HW_ISR_EXIT()`.

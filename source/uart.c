@@ -4,7 +4,7 @@
  * signals room to send; the scheduler wakes the programs waiting for either.
  */
 
-#include "hw_driver.h"
+#include "hw_internal.h"
 
 #include <stdlib.h>
 #include <string.h>
