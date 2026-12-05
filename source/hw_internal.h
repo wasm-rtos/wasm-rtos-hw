@@ -111,7 +111,104 @@ void hw_input_update_time(void);
 uint32_t hw_input_next_deadline_ms(void);
 void hw_input_shutdown(void);
 
-/* ---- I2C for programs (bus.c) ---------------------------------------------- */
+/* ---- Buses: what I2C, SPI and 1-Wire share (bus.c) ------------------------ */
+
+typedef struct HwBusKind HwBusKind;
+
+/*
+ * A bus the platform added. It starts its kind's own bus, which has room
+ * for the library's copy of a transfer's ops (ops points there): a transfer
+ * the port runs in the background works on that copy until it ends.
+ */
+typedef struct HwBus
+{
+    const HwBusKind* kind;
+    uint32_t bus;
+    char name[HW_BUS_NAME_MAX + 1U];
+    uint8_t name_length;
+    uint32_t frequency_hz;
+
+    /* The transfer on its way, or the last one. */
+    uint8_t busy;
+    uint32_t task_id;
+    uint32_t device;
+    uint32_t transfer_hz;
+    uint32_t mode;
+    uint32_t cs;
+    uint32_t count;
+    void* ops;
+    /* Its end, recorded by the port (an interrupt handler too) and taken by the library. */
+    HwIsrFlag done;
+    volatile HwStatus result;
+    /* Copies of the program's buffers the port works on, written back when the transfer ends. */
+    HwGuestKept* kept;
+} HwBus;
+
+/* What every device on a bus starts with: its bus, and the task holding it (0: the slot is free). */
+typedef struct HwBusDevice
+{
+    HwBus* bus;
+    uint32_t owner;
+} HwBusDevice;
+
+/* The program's buffers of one transaction, open while it is set up and runs. */
+typedef struct HwBusBuffers
+{
+    HwGuestBuffer items[2U * HW_BUS_MAX_OPS];
+    uint32_t count;
+} HwBusBuffers;
+
+/*
+ * A kind of bus (i2c.c, spi.c, onewire.c) as the shared code sees it, in
+ * flash. A kind comes in with its first bus, so a firmware carries only
+ * the kinds its platform adds.
+ */
+struct HwBusKind
+{
+    uint8_t kind;         /* HW_BUS_I2C, HW_BUS_SPI or HW_BUS_ONEWIRE */
+    uint8_t max;          /* buses */
+    uint8_t device_max;   /* devices, ids 1 to device_max */
+    uint8_t op_record;    /* bytes of an op in program memory */
+    uint16_t op_size;
+    uint16_t bus_size;    /* its own bus, HwBus first */
+    uint16_t ops_offset;  /* where the ops are in it */
+    uint16_t device_size; /* its own device, HwBusDevice first */
+    HwBus** buses;
+    uint8_t* devices;
+    const HwDriver* driver;
+    /* The port: a transaction on bus->ops, and its end made now (a port without finish has none). */
+    HwStatus (*run)(HwBus* bus);
+    void (*finish)(HwBus* bus);
+    /* A program's transaction: one op record into an op (< 0: the ABI error), the ops run. */
+    int32_t (*read_op)(const uint8_t* record, HwBusBuffers* buffers, void* op);
+    HwStatus (*transaction)(uint32_t id, const void* ops, uint32_t count);
+#if HW_HAS_SYSTEM
+    /* A device's own fields in a saved system; restore reads them and says whether the device is back. */
+    void (*save_device)(HwSystemStream* stream, const HwBusDevice* device);
+    uint8_t (*restore_device)(HwSystemStream* stream, HwBusDevice* device, const HwBus* bus, const char** gone);
+#endif
+};
+
+HwStatus hw_bus_add(const HwBusKind* kind, const char* name, uint32_t bus, uint32_t frequency_hz);
+HwStatus hw_bus_find(const HwBusKind* kind, const char* name, uint32_t length, HwBus** out_bus);
+HwBusDevice* hw_bus_device(const HwBusKind* kind, uint32_t id);
+HwStatus hw_bus_start(HwBus* bus, uint32_t device, uint32_t frequency_hz, uint32_t mode, uint32_t cs,
+                      const void* ops, uint32_t count, uint8_t wait);
+void hw_bus_finish(HwBus* bus);
+void hw_bus_poll(const HwBusKind* kind);
+void hw_bus_finish_task(const HwBusKind* kind, uint32_t task_id);
+void hw_bus_shutdown(const HwBusKind* kind);
+int32_t hw_bus_guest_data(HwBusBuffers* buffers, uint32_t address, uint32_t length, uint8_t access,
+                          uint8_t** out_data);
+int32_t hw_bus_handle(const HwBusKind* kind, HwStatus status, uint32_t id);
+WmResult hw_bus_call_transaction(const HwBusKind* kind, int32_t handle, uint32_t ops_address, uint32_t count,
+                                 int32_t* raw_return);
+#if HW_HAS_SYSTEM
+void hw_bus_save(HwSystemStream* stream, const HwBusKind* kind);
+void hw_bus_restore(HwSystemStream* stream, const HwBusKind* kind);
+#endif
+
+/* ---- I2C for programs (i2c.c) ---------------------------------------------- */
 
 /*
  * Devices are named by id (1-based). hw_i2c_open: HW_STATUS_FILE_NOT_FOUND
@@ -123,7 +220,7 @@ void hw_i2c_close(uint32_t id);
 HwStatus hw_i2c_transaction(uint32_t id, const HwI2cOp* ops, uint32_t count);
 void hw_i2c_shutdown(void);
 
-/* ---- SPI for programs (bus.c) ---------------------------------------------- */
+/* ---- SPI for programs (spi.c) ---------------------------------------------- */
 
 /*
  * A cs of length 0 takes the whole bus: the program drives chip select
@@ -136,7 +233,7 @@ void hw_spi_close(uint32_t id);
 HwStatus hw_spi_transaction(uint32_t id, const HwSpiOp* ops, uint32_t count);
 void hw_spi_shutdown(void);
 
-/* ---- 1-Wire for programs (bus.c) ------------------------------------------- */
+/* ---- 1-Wire for programs (onewire.c) --------------------------------------- */
 
 /*
  * A device by its ROM code, or with rom 0 the whole bus: no other program
