@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Buses: a file for each kind, and only the kinds a board adds** (the
+  public API and the ABI unchanged): `bus.c` (1988 lines) is now `bus.c`,
+  what every bus shares, and `i2c.c`, `spi.c`, `onewire.c`, each a kind
+  whole — its port, buses, devices, the checks of its transactions, its
+  part of a saved system and the interface programs import. A kind
+  describes itself to the shared code once, in flash (`HwBusKind`: its
+  buses and devices, the sizes of its ops, the port's transaction and
+  finish, how a program's op is read, its device's own fields in a saved
+  system), and comes in with its first bus; a bus knows its kind, so the
+  shared code has no branch for any of them, and `hw_bus_complete` finds
+  a bus through the kinds that have buses. A device starts with what all
+  devices have (`HwBusDevice`: bus, owner); finding it, its handle,
+  saving and restoring it and a program's transaction are written once.
+  A program's ops are read straight into the bus's own copy, without a
+  copy on the stack. A firmware with I2C alone no longer carries the
+  state of SPI and 1-Wire (440 bytes of RAM). Code: Xtensa 2150 bytes
+  smaller, Cortex-M4 1670; RAM 52 bytes less; a program's transaction
+  takes 190-270 bytes less stack; the same speed.
+
 - **Three folders, by who includes what**: `include/` is all a board or a
   host includes (`hw.h`, `hw_driver.h`, `hw_host.h`, `hw_host_single.h`,
   from `single/`); `source/` the devices, built and never included, with
