@@ -496,6 +496,7 @@ static HW_HOST_FUNCTION(hw_onewire_call_open)
     char bus_storage[HW_ABI_NAME_MAX];
     uint32_t id = 0U;
     int32_t handle = 0;
+    HwStatus status = HW_STATUS_OK;
     HW_ABI_UNUSED();
 
     handle = hw_abi_read_name(bus_address, bus_length, bus_storage, &bus);
@@ -507,7 +508,8 @@ static HW_HOST_FUNCTION(hw_onewire_call_open)
     {
         HW_HOST_RETURN(-WR_EINVAL);
     }
-    HW_HOST_RETURN(hw_bus_handle(&hw_onewire_kind, hw_onewire_open(bus, bus_length, rom, &id), id));
+    status = hw_onewire_open(bus, bus_length, rom, &id);
+    HW_HOST_RETURN(hw_bus_handle(&hw_onewire_kind, status, id));
 }
 
 static HW_HOST_FUNCTION(hw_onewire_call_transaction)

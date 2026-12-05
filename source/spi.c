@@ -328,6 +328,7 @@ static HW_HOST_FUNCTION(hw_spi_call_open)
     char cs_storage[HW_ABI_NAME_MAX];
     uint32_t id = 0U;
     int32_t handle = 0;
+    HwStatus status = HW_STATUS_OK;
     HW_ABI_UNUSED();
 
     handle = hw_abi_read_name(bus_address, bus_length, bus_storage, &bus);
@@ -343,8 +344,8 @@ static HW_HOST_FUNCTION(hw_spi_call_open)
     {
         HW_HOST_RETURN(-WR_EINVAL);
     }
-    HW_HOST_RETURN(
-        hw_bus_handle(&hw_spi_kind, hw_spi_open(bus, bus_length, cs, cs_length, mode, frequency_hz, &id), id));
+    status = hw_spi_open(bus, bus_length, cs, cs_length, mode, frequency_hz, &id);
+    HW_HOST_RETURN(hw_bus_handle(&hw_spi_kind, status, id));
 }
 
 static HW_HOST_FUNCTION(hw_spi_call_transaction)
