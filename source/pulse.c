@@ -29,12 +29,16 @@ typedef struct HwPulseChannel
     HwGuestKept* kept;
 } HwPulseChannel;
 
+/* No port: every function NULL, as a port cleared to zeros was. */
+static const HwPulsePort hw_pulse_no_port;
+
 static struct
 {
-    HwPulsePort port;
-    uint8_t has_port;
     HwPulseChannel* channels[HW_PULSE_MAX];
 } g_pulse;
+/* The port listed (it stays while attached), or the empty one: never NULL. A variable of its own, so the
+ * state above stays zeros (.bss) and only this pointer has an initial value. */
+static const HwPulsePort* g_pulse_port = &hw_pulse_no_port;
 
 static HwPulseChannel* hw_pulse_slot(uint32_t id)
 {
@@ -47,16 +51,14 @@ HwStatus hw_pulse_port_set(const HwPulsePort* port)
 {
     if (port == NULL)
     {
-        memset(&g_pulse.port, 0, sizeof(g_pulse.port));
-        g_pulse.has_port = 0U;
+        g_pulse_port = &hw_pulse_no_port;
         return HW_STATUS_OK;
     }
     if (port->configure == NULL || port->send == NULL || port->finish == NULL || port->release == NULL)
     {
         return HW_STATUS_INVALID_ARGUMENT;
     }
-    g_pulse.port = *port;
-    g_pulse.has_port = 1U;
+    g_pulse_port = port;
     /* A platform with a pulse port gives programs the pulse interface. */
     if (hw_driver_add(&hw_pulse_driver) != HW_STATUS_OK)
     {
@@ -103,7 +105,7 @@ static void hw_pulse_finish(HwPulseChannel* channel)
     }
     if (!hw_isr_flag_take(&(channel->done)))
     {
-        g_pulse.port.finish(g_pulse.port.context, channel->pin);
+        g_pulse_port->finish(g_pulse_port->context, channel->pin);
         if (!hw_isr_flag_take(&(channel->done)))
         {
             channel->result = HW_STATUS_BUS_ERROR;
@@ -167,7 +169,7 @@ HwStatus hw_pulse_open(const char* name, uint32_t length, uint32_t flags, uint32
     HwStatus status = HW_STATUS_OK;
     uint8_t receive = (flags & HW_PULSE_RECEIVE) != 0U;
 
-    if (!g_pulse.has_port)
+    if (g_pulse_port == &hw_pulse_no_port)
     {
         return HW_STATUS_UNSUPPORTED;
     }
@@ -175,7 +177,7 @@ HwStatus hw_pulse_open(const char* name, uint32_t length, uint32_t flags, uint32
     {
         return HW_STATUS_INVALID_ARGUMENT;
     }
-    if (receive && g_pulse.port.receive == NULL)
+    if (receive && g_pulse_port->receive == NULL)
     {
         return HW_STATUS_UNSUPPORTED;
     }
@@ -203,7 +205,7 @@ HwStatus hw_pulse_open(const char* name, uint32_t length, uint32_t flags, uint32
     {
         channel->pin = hw_gpio_pin_number(channel->gpio);
         channel->flags = flags;
-        status = g_pulse.port.configure(g_pulse.port.context, channel->pin, flags);
+        status = g_pulse_port->configure(g_pulse_port->context, channel->pin, flags);
         if (status != HW_STATUS_OK)
         {
             hw_gpio_close(channel->gpio);
@@ -228,9 +230,9 @@ void hw_pulse_close(uint32_t id)
         return;
     }
     hw_pulse_finish(channel);
-    if (g_pulse.has_port)
+    if ((g_pulse_port != &hw_pulse_no_port))
     {
-        g_pulse.port.release(g_pulse.port.context, channel->pin);
+        g_pulse_port->release(g_pulse_port->context, channel->pin);
     }
     hw_gpio_close(channel->gpio);
     g_pulse.channels[id - 1U] = NULL;
@@ -243,7 +245,7 @@ static HwStatus hw_pulse_ready(HwPulseChannel* channel, uint8_t receive)
     {
         return HW_STATUS_INVALID_ARGUMENT;
     }
-    return g_pulse.has_port ? HW_STATUS_OK : HW_STATUS_UNSUPPORTED;
+    return (g_pulse_port != &hw_pulse_no_port) ? HW_STATUS_OK : HW_STATUS_UNSUPPORTED;
 }
 
 HwStatus hw_pulse_send(uint32_t id, const uint32_t* items, uint32_t count, uint32_t carrier_hz)
@@ -257,7 +259,7 @@ HwStatus hw_pulse_send(uint32_t id, const uint32_t* items, uint32_t count, uint3
     }
     channel->count = 0U;
     channel->max = 0U;
-    return hw_pulse_started(channel, g_pulse.port.send(g_pulse.port.context, channel->pin, items, count, carrier_hz));
+    return hw_pulse_started(channel, g_pulse_port->send(g_pulse_port->context, channel->pin, items, count, carrier_hz));
 }
 
 HwStatus hw_pulse_send_bits(uint32_t id, const uint8_t* data, uint32_t length, const uint32_t timing[4])
@@ -277,7 +279,7 @@ HwStatus hw_pulse_send_bits(uint32_t id, const uint8_t* data, uint32_t length, c
             return HW_STATUS_INVALID_ARGUMENT;
         }
     }
-    if (g_pulse.port.send_bits == NULL)
+    if (g_pulse_port->send_bits == NULL)
     {
         return HW_STATUS_UNSUPPORTED;
     }
@@ -287,7 +289,7 @@ HwStatus hw_pulse_send_bits(uint32_t id, const uint8_t* data, uint32_t length, c
     }
     channel->count = 0U;
     channel->max = 0U;
-    return hw_pulse_started(channel, g_pulse.port.send_bits(g_pulse.port.context, channel->pin, data, length, timing));
+    return hw_pulse_started(channel, g_pulse_port->send_bits(g_pulse_port->context, channel->pin, data, length, timing));
 }
 
 HwStatus hw_pulse_receive(uint32_t id, uint32_t* items, uint32_t max, uint32_t idle_ns, uint32_t timeout_ms,
@@ -308,7 +310,7 @@ HwStatus hw_pulse_receive(uint32_t id, uint32_t* items, uint32_t max, uint32_t i
     }
     channel->count = 0U;
     channel->max = max;
-    status = hw_pulse_started(channel, g_pulse.port.receive(g_pulse.port.context, channel->pin, items, max, idle_ns,
+    status = hw_pulse_started(channel, g_pulse_port->receive(g_pulse_port->context, channel->pin, items, max, idle_ns,
                                                             timeout_ms, &count));
     /* Done at once, here or by finish for a call without a task. */
     *out_count = status == HW_STATUS_OK ? (channel->count != 0U ? channel->count : (count < max ? count : max)) : 0U;
@@ -325,7 +327,7 @@ HwStatus hw_pulse_get(uint32_t id, uint32_t property, uint32_t* out_value)
     }
     if (property == HW_PULSE_PROP_RESOLUTION)
     {
-        *out_value = g_pulse.port.resolution_ns;
+        *out_value = g_pulse_port->resolution_ns;
         return HW_STATUS_OK;
     }
     return HW_STATUS_UNSUPPORTED;
@@ -340,6 +342,7 @@ void hw_pulse_shutdown(void)
         free(g_pulse.channels[index]);
     }
     memset(&g_pulse, 0, sizeof(g_pulse));
+    g_pulse_port = &hw_pulse_no_port;
 }
 
 /* ---------------------------------------------------------------------------
@@ -401,7 +404,7 @@ static void hw_pulse_restore(HwSystemStream* stream)
         }
         /* Its pin, which gpio restored first. */
         gpio = hw_host_system_device_id(stream, &hw_gpio_driver, old_gpio, &gone);
-        if (gpio == 0U || !g_pulse.has_port)
+        if (gpio == 0U || g_pulse_port == &hw_pulse_no_port)
         {
             hw_host_system_device(stream, &hw_pulse_driver, id, 0U, gone);
             continue;
@@ -415,7 +418,7 @@ static void hw_pulse_restore(HwSystemStream* stream)
         channel->gpio = gpio;
         channel->pin = hw_gpio_pin_number(gpio);
         channel->flags = flags;
-        if (g_pulse.port.configure(g_pulse.port.context, channel->pin, flags) != HW_STATUS_OK)
+        if (g_pulse_port->configure(g_pulse_port->context, channel->pin, flags) != HW_STATUS_OK)
         {
             hw_gpio_close(gpio);
             free(channel);
@@ -635,3 +638,17 @@ const HwDriver hw_pulse_driver =
 #endif
 };
 
+/* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
+
+static WmResult hw_pulse_port_attach(const WmPart* part)
+{
+    return hw_part_result(hw_pulse_port_set((const HwPulsePort*)part));
+}
+
+static WmResult hw_pulse_port_detach(const WmPart* part)
+{
+    (void)part;
+    return hw_part_result(hw_pulse_port_set(NULL));
+}
+
+const WmPartKind hw_pulse_port = {"pulse port", hw_pulse_port_attach, hw_pulse_port_detach};

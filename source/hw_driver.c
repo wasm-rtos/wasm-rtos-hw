@@ -116,6 +116,13 @@ HwStatus hw_driver_add(const HwDriver* driver)
     return HW_STATUS_OK;
 }
 
+static WmResult hw_driver_attach(const WmPart* part)
+{
+    return hw_part_result(hw_driver_add((const HwDriver*)part));
+}
+
+const WmPartKind hw_driver = {"driver", hw_driver_attach, NULL};
+
 uint32_t hw_driver_count(void)
 {
     return g_driver_count;
@@ -434,3 +441,30 @@ WmResult hw_driver_resolve(void* context, const char* module, uint32_t module_le
     return NULL;
 }
 
+/*
+ * A setup call's status as a part's result (wm.h): NULL, or what a host
+ * prints with the part's name. On AVR only the kind of error: strings there
+ * take RAM (the engine's errors are as terse).
+ */
+#if defined(__AVR__)
+#define HW_PART_ERROR(kind, text) kind
+#else
+#define HW_PART_ERROR(kind, text) kind " " text
+#endif
+WmResult hw_part_result(HwStatus status)
+{
+    /* Branches, not a switch: a table of the strings would take RAM on AVR. */
+    if (status == HW_STATUS_OK)
+    {
+        return NULL;
+    }
+    if (status == HW_STATUS_UNSUPPORTED)
+    {
+        return HW_PART_ERROR("unsupported:", "no port for it before it");
+    }
+    if (status == HW_STATUS_LIMIT_REACHED || status == HW_STATUS_OUT_OF_MEMORY)
+    {
+        return HW_PART_ERROR("exhaustion:", "no room for it");
+    }
+    return HW_PART_ERROR("invalid:", "taken already, or a part the devices cannot take");
+}

@@ -16,19 +16,23 @@ typedef struct HwI2cDevice
 } HwI2cDevice;
 
 /* A bus with room for a transfer's ops. */
-typedef struct HwI2cBus
+typedef struct HwI2cBusState
 {
     HwBus bus;
     HwI2cOp ops[HW_BUS_MAX_OPS];
-} HwI2cBus;
+} HwI2cBusState;
+
+/* No port: every function NULL, as a port cleared to zeros was. */
+static const HwI2cPort hw_i2c_no_port;
 
 static struct
 {
-    HwI2cPort port;
-    uint8_t has_port;
     HwBus* buses[HW_I2C_MAX_BUSES];
     HwI2cDevice devices[HW_I2C_MAX_DEVICES];
 } g_i2c;
+/* The port listed (it stays while attached), or the empty one: never NULL. A variable of its own, so the
+ * state above stays zeros (.bss) and only this pointer has an initial value. */
+static const HwI2cPort* g_i2c_port = &hw_i2c_no_port;
 
 extern const HwBusKind hw_i2c_kind;
 
@@ -36,16 +40,14 @@ HwStatus hw_i2c_port_set(const HwI2cPort* port)
 {
     if (port == NULL)
     {
-        memset(&g_i2c.port, 0, sizeof(g_i2c.port));
-        g_i2c.has_port = 0U;
+        g_i2c_port = &hw_i2c_no_port;
         return HW_STATUS_OK;
     }
     if (port->transaction == NULL)
     {
         return HW_STATUS_INVALID_ARGUMENT;
     }
-    g_i2c.port = *port;
-    g_i2c.has_port = 1U;
+    g_i2c_port = port;
     return HW_STATUS_OK;
 }
 
@@ -94,7 +96,7 @@ HwStatus hw_i2c_open(const char* bus_name, uint32_t length, uint32_t address, ui
     HwStatus status = HW_STATUS_OK;
     uint32_t index = 0U;
 
-    if (!g_i2c.has_port)
+    if (!(g_i2c_port != &hw_i2c_no_port))
     {
         return HW_STATUS_UNSUPPORTED;
     }
@@ -149,7 +151,7 @@ HwStatus hw_i2c_transaction(uint32_t id, const HwI2cOp* ops, uint32_t count)
     {
         return HW_STATUS_INVALID_ARGUMENT;
     }
-    if (!g_i2c.has_port)
+    if (!(g_i2c_port != &hw_i2c_no_port))
     {
         return HW_STATUS_UNSUPPORTED;
     }
@@ -167,21 +169,22 @@ void hw_i2c_shutdown(void)
 {
     hw_bus_shutdown(&hw_i2c_kind);
     memset(&g_i2c, 0, sizeof(g_i2c));
+    g_i2c_port = &hw_i2c_no_port;
 }
 
 /* ---- What bus.c asks of the kind ------------------------------------------- */
 
 static HwStatus hw_i2c_run(HwBus* bus)
 {
-    return g_i2c.port.transaction(g_i2c.port.context, bus->bus, bus->device, bus->transfer_hz, ((HwI2cBus*)bus)->ops,
+    return g_i2c_port->transaction(g_i2c_port->context, bus->bus, bus->device, bus->transfer_hz, ((HwI2cBusState*)bus)->ops,
                                   bus->count);
 }
 
 static void hw_i2c_finish(HwBus* bus)
 {
-    if (g_i2c.port.finish != NULL)
+    if (g_i2c_port->finish != NULL)
     {
-        g_i2c.port.finish(g_i2c.port.context, bus->bus);
+        g_i2c_port->finish(g_i2c_port->context, bus->bus);
     }
 }
 
@@ -216,7 +219,7 @@ static uint8_t hw_i2c_restore_device(HwSystemStream* stream, HwBusDevice* device
 {
     (void)gone;
     ((HwI2cDevice*)device)->address = hw_host_system_get_max(stream, 0x7FU);
-    return bus != NULL && g_i2c.has_port;
+    return bus != NULL && (g_i2c_port != &hw_i2c_no_port);
 }
 #endif
 
@@ -226,8 +229,8 @@ const HwBusKind hw_i2c_kind = {
     .device_max = HW_I2C_MAX_DEVICES,
     .op_record = 12U,
     .op_size = sizeof(HwI2cOp),
-    .bus_size = sizeof(HwI2cBus),
-    .ops_offset = offsetof(HwI2cBus, ops),
+    .bus_size = sizeof(HwI2cBusState),
+    .ops_offset = offsetof(HwI2cBusState, ops),
     .device_size = sizeof(HwI2cDevice),
     .buses = g_i2c.buses,
     .devices = (uint8_t*)g_i2c.devices,
@@ -324,3 +327,25 @@ const HwDriver hw_i2c_driver =
     .restore = hw_i2c_restore,
 #endif
 };
+
+/* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
+
+static WmResult hw_i2c_port_attach(const WmPart* part)
+{
+    return hw_part_result(hw_i2c_port_set((const HwI2cPort*)part));
+}
+
+static WmResult hw_i2c_port_detach(const WmPart* part)
+{
+    (void)part;
+    return hw_part_result(hw_i2c_port_set(NULL));
+}
+
+static WmResult hw_i2c_bus_part_attach(const WmPart* part)
+{
+    const HwI2cBus* p = (const HwI2cBus*)part;
+    return hw_part_result(hw_i2c_add_bus(p->name, p->bus, p->frequency_hz));
+}
+
+const WmPartKind hw_i2c_port = {"i2c port", hw_i2c_port_attach, hw_i2c_port_detach};
+const WmPartKind hw_i2c_bus = {"i2c bus", hw_i2c_bus_part_attach, NULL};

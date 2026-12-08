@@ -33,7 +33,8 @@ typedef struct HwInputHeld
 typedef struct HwInputDevice
 {
     uint32_t device;
-    char name[HW_INPUT_NAME_MAX + 1U];
+    /* The part's own name: it stays while attached. */
+    const char* name;
     uint8_t name_length;
     HwInputInfo info;
     /* Owning task id, 0 when free; events are kept only while owned. */
@@ -148,7 +149,7 @@ HwStatus hw_input_add(const char* name, uint32_t device, const HwInputInfo* info
     }
     g_input.devices[free_index] = slot;
     slot->device = device;
-    memcpy(slot->name, name, length);
+    slot->name = name;
     slot->name_length = (uint8_t)length;
     slot->info = *info;
     /* A platform with these devices gives programs the input interface. */
@@ -717,3 +718,12 @@ const HwDriver hw_input_driver =
 #endif
 };
 
+/* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
+
+static WmResult hw_input_part_attach(const WmPart* part)
+{
+    const HwInput* p = (const HwInput*)part;
+    return hw_part_result(hw_input_add(p->name, p->device, p->info));
+}
+
+const WmPartKind hw_input = {"input device", hw_input_part_attach, NULL};

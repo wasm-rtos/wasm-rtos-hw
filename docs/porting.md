@@ -7,18 +7,22 @@ and `hw_driver.h` document every call. The clock, paging, program output,
 snapshots and deep sleep belong to the operating system (the wasm-rtos
 kernel's `docs/porting.md`).
 
+A board gives its ports and devices as parts in one list (the README's "A
+board as parts"): each a constant structure whose first field is its kind,
+the list pointers to them. The structures below go in that list.
+
 ## GPIO
 
 The library lends pins to programs by name and drives them through a GPIO
 port: `configure`, `write` and `read` for one pin number of the chip.
-Register the pins of the device profile once; a program then opens `"led"`
+List the pins of the device profile once; a program then opens `"led"`
 on every board that has one.
 
 ```c
-static const HwGpioPort gpio = { NULL, board_configure, board_write, board_read };
-hw_gpio_port_set(&gpio);
-hw_gpio_add_pin("led", 2, HW_GPIO_CAN_OUTPUT, HW_GPIO_ACTIVE_LOW);
-hw_gpio_add_pin("button-a", 0, HW_GPIO_CAN_INPUT | HW_GPIO_CAN_PULL_UP | HW_GPIO_CAN_EDGES, 0);
+static const HwGpioPort gpio = { &hw_gpio_port, NULL, board_configure, board_write, board_read };
+static const HwPin led = { &hw_pin, "led", 2, HW_GPIO_CAN_OUTPUT, HW_GPIO_ACTIVE_LOW };
+static const HwPin button = { &hw_pin, "button-a", 0, HW_GPIO_CAN_INPUT | HW_GPIO_CAN_PULL_UP | HW_GPIO_CAN_EDGES, 0 };
+static const WmPart* const board[] = { &gpio.part, &led.part, &button.part };
 
 void IRAM_ATTR button_isr(void) { hw_gpio_edge(0, HW_GPIO_EDGE_FALLING); }
 ```
@@ -31,7 +35,7 @@ it as an input without pulls.
 
 ## Display
 
-Register each display of the device profile with its size, shape, pixel
+List each display of the device profile with its size, shape, pixel
 formats and density, and draw through a display port. The library checks
 every call, so `write` only ever gets a whole rectangle inside the display
 in a format it accepts; the pixels are the program's buffer (or the library's
@@ -42,20 +46,19 @@ writes rows, and `flush` is for displays that buffer (e-paper, a frame
 sent whole).
 
 ```c
-static const HwDisplayPort display = { NULL, lcd_write, lcd_fill, NULL, lcd_backlight };
+static const HwDisplayPort display = { &hw_display_port, NULL, lcd_write, lcd_fill, NULL, lcd_backlight };
 static const HwDisplayInfo round_lcd = {
     .width = 240, .height = 240, .shape = HW_DISPLAY_ROUND, .format = HW_DISPLAY_RGB565, .dpi = 260,
     .formats = HW_DISPLAY_FORMAT_BIT(HW_DISPLAY_RGB565), .has_brightness = 1, .brightness = 200,
 };
-hw_display_port_set(&display);
-hw_display_add("main", 0, &round_lcd);
+static const HwDisplay main_display = { &hw_display, "main", 0, &round_lcd };
 ```
 
 A port converts to the panel's own order, such as big-endian RGB565 over SPI.
 
 ## Input
 
-Register the input devices of the device profile and report what happens;
+List the input devices of the device profile and report what happens;
 the library queues events for the program that owns each device and makes
 long presses and key repeat from the timings given, so they feel the same in
 every program. Keys use the Linux input event codes.
@@ -63,8 +66,8 @@ every program. Keys use the Linux input event codes.
 ```c
 static const HwInputInfo bezel = { .kind = HW_INPUT_ROTARY, .steps_per_turn = 24 };
 static const HwInputInfo buttons = { .kind = HW_INPUT_BUTTONS, .long_press_ms = 600 };
-hw_input_add("bezel", 0, &bezel);
-hw_input_add("buttons", 1, &buttons);
+static const HwInput bezel_input = { &hw_input, "bezel", 0, &bezel };
+static const HwInput buttons_input = { &hw_input, "buttons", 1, &buttons };
 
 hw_input_rotate(0, 7 /* REL_DIAL */, -1);      /* one detent counter-clockwise */
 hw_input_key(1, 158 /* KEY_BACK */, 1);        /* pressed */
@@ -76,7 +79,7 @@ loop report it.
 
 ## Buses
 
-Register the I2C and SPI buses of the device profile with their speed and
+List the I2C and SPI buses of the device profile with their speed and
 move bytes through a port. The library lends devices on them to programs,
 checks every transaction and drives SPI chip selects through the GPIO port,
 so the port gets whole transactions: a list of ops with the program's
@@ -85,14 +88,12 @@ paged), valid until the transaction ends. A trace hook sees every finished
 transaction, for logs and bus analyzers.
 
 ```c
-static const HwI2cPort i2c = { NULL, board_i2c_transaction, NULL };
-static const HwSpiPort spi = { NULL, board_spi_transaction, NULL };  /* synchronous: no finish */
-hw_i2c_port_set(&i2c);
-hw_spi_port_set(&spi);
-hw_i2c_add_bus("i2c0", 0, 400000);
-hw_spi_add_bus("spi0", 2, 40000000);
-hw_gpio_add_pin("lcd-cs", 5, HW_GPIO_CAN_OUTPUT, 0);
-hw_bus_trace_set(log_transaction, NULL);
+static const HwI2cPort i2c = { &hw_i2c_port, NULL, board_i2c_transaction, NULL };
+static const HwI2cBus i2c0 = { &hw_i2c_bus, "i2c0", 0, 400000 };
+static const HwSpiPort spi = { &hw_spi_port, NULL, board_spi_transaction, NULL };  /* synchronous: no finish */
+static const HwSpiBus spi0 = { &hw_spi_bus, "spi0", 2, 40000000 };
+static const HwPin lcd_cs = { &hw_pin, "lcd-cs", 5, HW_GPIO_CAN_OUTPUT, 0 };
+static const HwBusTracer tracer = { &hw_bus_tracer, log_transaction, NULL };
 ```
 
 An I2C port returns `HW_STATUS_NACK`, `HW_STATUS_BUS_ERROR` or
@@ -123,18 +124,16 @@ static void lcd_spi_finish(void* context, uint32_t bus) { wait_for_dma_done(bus)
 ## Analog inputs, PWM and serial ports
 
 ```c
-static const HwAdcPort adc = { NULL, board_adc_read, board_adc_read_mv };   /* read_mv may be NULL */
+static const HwAdcPort adc = { &hw_adc_port, NULL, board_adc_read, board_adc_read_mv };   /* read_mv may be NULL */
 static const HwAdcInfo pot = { .resolution_bits = 12, .full_scale_mv = 3300 };
-hw_adc_port_set(&adc);
-hw_adc_add_channel("a0", 6, &pot);
+static const HwAdcChannel a0 = { &hw_adc_channel, "a0", 6, &pot };
 
-static const HwPwmPort pwm = { NULL, ledc_start, ledc_set_duty, ledc_set_frequency, ledc_stop };
-hw_pwm_port_set(&pwm);
-hw_gpio_add_pin("led", 2, HW_GPIO_CAN_OUTPUT | HW_GPIO_CAN_PWM, HW_GPIO_ACTIVE_LOW);
+static const HwPwmPort pwm = { &hw_pwm_port, NULL, ledc_start, ledc_set_duty, ledc_set_frequency, ledc_stop };
+static const HwPin led = { &hw_pin, "led", 2, HW_GPIO_CAN_OUTPUT | HW_GPIO_CAN_PWM, HW_GPIO_ACTIVE_LOW };
 
-static const HwUartPort uart = { NULL, uart_configure, uart_write, uart_close };
-hw_uart_port_set(&uart);
-hw_uart_add("uart1", 1, 921600);
+static const HwUartPort uart = { &hw_uart_port, NULL, uart_configure, uart_write, uart_close };
+static const HwUart uart1 = { &hw_uart, "uart1", 1, 921600 };
+
 void IRAM_ATTR uart1_rx_isr(void) { hw_uart_receive(1, fifo, count); }
 void IRAM_ATTR uart1_tx_isr(void) { hw_uart_writable(1); }
 ```
@@ -160,11 +159,10 @@ return `HW_STATUS_PENDING` and report the end with `hw_pulse_complete`
 its own timeout.
 
 ```c
-static const HwPulsePort rmt = { NULL, rmt_configure, rmt_send, rmt_send_bits, rmt_receive,
+static const HwPulsePort rmt = { &hw_pulse_port, NULL, rmt_configure, rmt_send, rmt_send_bits, rmt_receive,
                                  rmt_finish, rmt_release, 25 /* ns per tick at 40 MHz */ };
-hw_pulse_port_set(&rmt);
-hw_gpio_add_pin("strip", 18, HW_GPIO_CAN_OUTPUT | HW_GPIO_CAN_PULSE, 0);
-hw_gpio_add_pin("ir-in", 19, HW_GPIO_CAN_INPUT | HW_GPIO_CAN_PULSE, 0);
+static const HwPin strip = { &hw_pin, "strip", 18, HW_GPIO_CAN_OUTPUT | HW_GPIO_CAN_PULSE, 0 };
+static const HwPin ir_in = { &hw_pin, "ir-in", 19, HW_GPIO_CAN_INPUT | HW_GPIO_CAN_PULSE, 0 };
 ```
 
 ## 1-Wire
@@ -180,24 +178,22 @@ returns `HW_STATUS_UNSUPPORTED` for power ops; no presence pulse is
 `HW_STATUS_NACK`.
 
 ```c
-static const HwOneWirePort onewire = { NULL, board_onewire_transaction, board_onewire_triplet, NULL };
-hw_onewire_port_set(&onewire);
-hw_onewire_add_bus("gpio4", 4);  /* Arduino's OneWire(4) finds it by the pin's name */
+static const HwOneWirePort onewire = { &hw_onewire_port, NULL, board_onewire_transaction, board_onewire_triplet, NULL };
+static const HwOneWireBus ow = { &hw_onewire_bus, "gpio4", 4 };  /* Arduino's OneWire(4) finds it by the pin's name */
 ```
 
 ## Analog outputs
 
-Register each converter output with its resolution and full-scale voltage;
+List each converter output with its resolution and full-scale voltage;
 the port switches it on, writes raw values the library has checked and
-switches it off. Register an output under its pin's GPIO name and the
+switches it off. List an output under its pin's GPIO name and the
 library takes the pin while a program uses the output.
 
 ```c
-static const HwDacPort dac = { NULL, board_dac_start, board_dac_write, board_dac_stop };
+static const HwDacPort dac = { &hw_dac_port, NULL, board_dac_start, board_dac_write, board_dac_stop };
 static const HwDacInfo esp32_dac = { 8, 3300 };
-hw_dac_port_set(&dac);
-hw_gpio_add_pin("gpio25", 25, HW_GPIO_CAN_ALL, 0);
-hw_dac_add_channel("gpio25", 1, &esp32_dac);
+static const HwPin gpio25 = { &hw_pin, "gpio25", 25, HW_GPIO_CAN_ALL, 0 };
+static const HwDacChannel dac1 = { &hw_dac_channel, "gpio25", 1, &esp32_dac };
 ```
 
 ## Counters
@@ -212,10 +208,9 @@ interrupt when the count leaves a program's window; without it the library
 reads watched counters every `HW_COUNTER_POLL_MS`.
 
 ```c
-static const HwCounterPort pcnt = { NULL, pcnt_start, pcnt_read, pcnt_write, pcnt_watch, pcnt_stop };
+static const HwCounterPort pcnt = { &hw_counter_port, NULL, pcnt_start, pcnt_read, pcnt_write, pcnt_watch, pcnt_stop };
 static const HwCounterInfo encoder = { HW_COUNTER_QUADRATURE, 40000000 };
-hw_counter_port_set(&pcnt);
-hw_counter_add("enc0", 0, &encoder);
+static const HwCounter enc0 = { &hw_counter, "enc0", 0, &encoder };
 ```
 
 ## Drivers of your own
@@ -224,7 +219,7 @@ A driver of your own is a `HwDriver`: the calls of its interface
 (`wasm-rtos:kernel/<name>@1.<minor>.0`), and what the library asks of it when
 a program's handle closes, for `wait.any`, on every scheduling decision, when
 the clock moves, when a task must be done with the device, and at shutdown.
-Add it with `hw_driver_add`. For deep sleep it gives `save` and `restore`:
+It is a part too (`hw_driver` as its first field), listed with the board. For deep sleep it gives `save` and `restore`:
 it writes, by name, what each task holds and how it is set up, and after the
 sleep sets it up again and says what became of each with
 `hw_host_system_device` (the operating system then maps the programs' handles); without
