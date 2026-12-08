@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **A board as parts** (the engine's parts, `wm.h`): every port and what
+  is on it is a part — a constant structure whose first field is its kind,
+  the board a list of pointers to them, the same in C and C++. The ports
+  (`HwGpioPort`…`HwPulsePort`) have that field first; what is on them is
+  `HwPin`, `HwDisplay`, `HwInput`, `HwI2cBus`, `HwSpiBus`, `HwOneWireBus`,
+  `HwAdcChannel`, `HwDacChannel`, `HwUart`, `HwCounter`; a bus trace is
+  `HwBusTracer`, a driver of the host's own a `HwDriver` with `hw_driver`.
+  A port can be detached. The calls they replace (`hw_*_port_set`,
+  `hw_*_add*`, `hw_driver_add`, `hw_bus_trace_set`) are no longer public.
+  Each driver's file holds its kinds; the library's own state types are
+  `*State`. `hw.h` includes `wm.h` and declares its names `extern "C"`
+  for C++ itself. The simple host lists its board.
+
 - **Buses: a file for each kind, and only the kinds a board adds** (the
   public API and the ABI unchanged): `bus.c` (1988 lines) is now `bus.c`,
   what every bus shares, and `i2c.c`, `spi.c`, `onewire.c`, each a kind

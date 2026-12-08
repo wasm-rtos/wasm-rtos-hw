@@ -5,8 +5,8 @@
  * Drivers: what programs reach besides the operating system's own objects
  * (pins, buses, displays...). The operating system knows none of them by
  * name. A driver is a HwDriver: the calls of its guest interface and what
- * the operating system asks of it. It joins with hw_driver_add, which its platform registration
- * (hw_gpio_add_pin and the like) does for it, so a build carries the
+ * the operating system asks of it. It joins with hw_driver_add, which its parts
+ * (HwPin and the like) do for it, so a build carries the
  * drivers its platform uses and no others. A program that imports an
  * interface no driver offers still loads; those calls return
  * -WR_EUNSUPPORTED.
@@ -56,6 +56,7 @@ typedef struct HwDriverCall
 
 typedef struct HwDriver
 {
+    WmPart part;   /* hw_driver, for a driver of the host's own in its list */
     /* The interface name: "gpio" for wasm-rtos:kernel/gpio. */
     const char* interface;
     const HwDriverCall* calls;
@@ -110,8 +111,8 @@ extern const HwDriver hw_gpio_driver;
 #define HW_MAX_DRIVERS 16U
 #endif
 
-/* Add a driver; adding it again does nothing. HW_STATUS_LIMIT_REACHED past HW_MAX_DRIVERS. */
-HwStatus hw_driver_add(const HwDriver* driver);
+/* A driver of the host's own, as a part (listed again: nothing more); past HW_MAX_DRIVERS the list fails. */
+extern const WmPartKind hw_driver;
 
 /* ---- For a driver's calls --------------------------------------------------- */
 

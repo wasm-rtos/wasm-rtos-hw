@@ -16,10 +16,11 @@
 /* Counters that interrupt handlers bump and the library reads. */
 
 /* Allocated when the platform registers the port. */
-typedef struct HwUart
+typedef struct HwUartState
 {
     uint32_t uart;
-    char name[HW_UART_NAME_MAX + 1U];
+    /* The part's own name: it stays while attached. */
+    const char* name;
     uint8_t name_length;
     uint32_t max_baud;
     uint32_t baud;
@@ -40,21 +41,25 @@ typedef struct HwUart
     uint8_t send_blocked;
     HwIsrCount writable;
     HwIsrCount received;
-} HwUart;
+} HwUartState;
+
+/* No port: every function NULL, as a port cleared to zeros was. */
+static const HwUartPort hw_uart_no_port;
 
 static struct
 {
-    HwUartPort port;
-    uint8_t has_port;
-    HwUart* uarts[HW_UART_MAX];
+    HwUartState* uarts[HW_UART_MAX];
 } g_uart;
+/* The port listed (it stays while attached), or the empty one: never NULL. A variable of its own, so the
+ * state above stays zeros (.bss) and only this pointer has an initial value. */
+static const HwUartPort* g_uart_port = &hw_uart_no_port;
 
-static HwUart* hw_uart_slot(uint32_t id)
+static HwUartState* hw_uart_slot(uint32_t id)
 {
     return id >= 1U && id <= HW_UART_MAX ? g_uart.uarts[id - 1U] : NULL;
 }
 
-static HwUart* hw_uart_by_number(uint32_t number)
+static HwUartState* hw_uart_by_number(uint32_t number)
 {
     uint32_t index = 0U;
 
@@ -68,7 +73,7 @@ static HwUart* hw_uart_by_number(uint32_t number)
     return NULL;
 }
 
-static uint32_t hw_uart_available(HwUart* uart)
+static uint32_t hw_uart_available(HwUartState* uart)
 {
     return hw_isr_count_load(&(uart->head)) - hw_isr_count_load(&(uart->tail));
 }
@@ -77,16 +82,14 @@ HwStatus hw_uart_port_set(const HwUartPort* port)
 {
     if (port == NULL)
     {
-        memset(&g_uart.port, 0, sizeof(g_uart.port));
-        g_uart.has_port = 0U;
+        g_uart_port = &hw_uart_no_port;
         return HW_STATUS_OK;
     }
     if (port->configure == NULL || port->write == NULL)
     {
         return HW_STATUS_INVALID_ARGUMENT;
     }
-    g_uart.port = *port;
-    g_uart.has_port = 1U;
+    g_uart_port = port;
     return HW_STATUS_OK;
 }
 
@@ -95,7 +98,7 @@ extern const HwDriver hw_uart_driver;
 HwStatus hw_uart_add(const char* name, uint32_t number, uint32_t max_baud)
 {
     size_t length = name != NULL ? strlen(name) : 0U;
-    HwUart* slot = NULL;
+    HwUartState* slot = NULL;
     uint32_t free_index = HW_UART_MAX;
     uint32_t index = 0U;
 
@@ -105,7 +108,7 @@ HwStatus hw_uart_add(const char* name, uint32_t number, uint32_t max_baud)
     }
     for (index = 0U; index < HW_UART_MAX; ++index)
     {
-        HwUart* entry = g_uart.uarts[index];
+        HwUartState* entry = g_uart.uarts[index];
         if (entry != NULL && (entry->uart == number ||
                               (entry->name_length == length && memcmp(entry->name, name, length) == 0)))
         {
@@ -120,14 +123,14 @@ HwStatus hw_uart_add(const char* name, uint32_t number, uint32_t max_baud)
     {
         return HW_STATUS_LIMIT_REACHED;
     }
-    slot = (HwUart*)calloc(1U, sizeof(HwUart));
+    slot = (HwUartState*)calloc(1U, sizeof(HwUartState));
     if (slot == NULL)
     {
         return HW_STATUS_OUT_OF_MEMORY;
     }
     g_uart.uarts[free_index] = slot;
     slot->uart = number;
-    memcpy(slot->name, name, length);
+    slot->name = name;
     slot->name_length = (uint8_t)length;
     slot->max_baud = max_baud;
     /* A platform with these devices gives programs the uart interface. */
@@ -141,7 +144,7 @@ HwStatus hw_uart_add(const char* name, uint32_t number, uint32_t max_baud)
 /* Single producer: only the port's receive path writes head. */
 void hw_uart_receive(uint32_t number, const uint8_t* data, uint32_t size)
 {
-    HwUart* uart = hw_uart_by_number(number);
+    HwUartState* uart = hw_uart_by_number(number);
     uint32_t head = 0U;
     uint32_t index = 0U;
 
@@ -167,7 +170,7 @@ void hw_uart_receive(uint32_t number, const uint8_t* data, uint32_t size)
 
 void hw_uart_error(uint32_t number)
 {
-    HwUart* uart = hw_uart_by_number(number);
+    HwUartState* uart = hw_uart_by_number(number);
     if (uart != NULL && uart->owner != 0U)
     {
         hw_isr_count_add(&(uart->errors), 1U);
@@ -176,7 +179,7 @@ void hw_uart_error(uint32_t number)
 
 void hw_uart_writable(uint32_t number)
 {
-    HwUart* uart = hw_uart_by_number(number);
+    HwUartState* uart = hw_uart_by_number(number);
     if (uart != NULL)
     {
         hw_isr_count_store(&(uart->writable), 1U);
@@ -185,7 +188,7 @@ void hw_uart_writable(uint32_t number)
 
 uint32_t hw_uart_get_owner(uint32_t number)
 {
-    HwUart* uart = hw_uart_by_number(number);
+    HwUartState* uart = hw_uart_by_number(number);
     return uart != NULL ? uart->owner : 0U;
 }
 
@@ -196,7 +199,7 @@ void hw_uart_poll(void)
 
     for (index = 0U; index < HW_UART_MAX; ++index)
     {
-        HwUart* uart = g_uart.uarts[index];
+        HwUartState* uart = g_uart.uarts[index];
         if (uart == NULL)
         {
             continue;
@@ -224,7 +227,7 @@ HwStatus hw_uart_open(const char* name, uint32_t length, uint32_t baud, uint32_t
     uint8_t any = 0U;
     uint32_t index = 0U;
 
-    if (!g_uart.has_port)
+    if (g_uart_port == &hw_uart_no_port)
     {
         return HW_STATUS_UNSUPPORTED;
     }
@@ -235,7 +238,7 @@ HwStatus hw_uart_open(const char* name, uint32_t length, uint32_t baud, uint32_t
     }
     for (index = 0U; index < HW_UART_MAX; ++index)
     {
-        HwUart* uart = g_uart.uarts[index];
+        HwUartState* uart = g_uart.uarts[index];
         HwStatus status = HW_STATUS_OK;
         uint32_t actual = 0U;
 
@@ -260,7 +263,7 @@ HwStatus hw_uart_open(const char* name, uint32_t length, uint32_t baud, uint32_t
                 return HW_STATUS_OUT_OF_MEMORY;
             }
         }
-        status = g_uart.port.configure(g_uart.port.context, uart->uart, baud, format, &actual);
+        status = g_uart_port->configure(g_uart_port->context, uart->uart, baud, format, &actual);
         if (status != HW_STATUS_OK)
         {
             return status;
@@ -280,15 +283,15 @@ HwStatus hw_uart_open(const char* name, uint32_t length, uint32_t baud, uint32_t
 
 void hw_uart_close(uint32_t id)
 {
-    HwUart* uart = hw_uart_slot(id);
+    HwUartState* uart = hw_uart_slot(id);
 
     if (uart == NULL || uart->owner == 0U)
     {
         return;
     }
-    if (g_uart.has_port && g_uart.port.close != NULL)
+    if ((g_uart_port != &hw_uart_no_port) && g_uart_port->close != NULL)
     {
-        g_uart.port.close(g_uart.port.context, uart->uart);
+        g_uart_port->close(g_uart_port->context, uart->uart);
     }
     uart->owner = 0U;
     uart->send_blocked = 0U;
@@ -298,7 +301,7 @@ void hw_uart_close(uint32_t id)
 /* Single consumer: only the owner's reads move tail. */
 uint32_t hw_uart_read(uint32_t id, uint8_t* out, uint32_t max)
 {
-    HwUart* uart = hw_uart_slot(id);
+    HwUartState* uart = hw_uart_slot(id);
     uint32_t tail = 0U;
     uint32_t count = 0U;
 
@@ -318,7 +321,7 @@ uint32_t hw_uart_read(uint32_t id, uint8_t* out, uint32_t max)
 
 HwStatus hw_uart_write(uint32_t id, const uint8_t* data, uint32_t size, uint32_t* out_written)
 {
-    HwUart* uart = hw_uart_slot(id);
+    HwUartState* uart = hw_uart_slot(id);
     HwStatus status = HW_STATUS_OK;
 
     *out_written = 0U;
@@ -326,7 +329,7 @@ HwStatus hw_uart_write(uint32_t id, const uint8_t* data, uint32_t size, uint32_t
     {
         return HW_STATUS_INVALID_ARGUMENT;
     }
-    if (!g_uart.has_port)
+    if (g_uart_port == &hw_uart_no_port)
     {
         return HW_STATUS_UNSUPPORTED;
     }
@@ -336,7 +339,7 @@ HwStatus hw_uart_write(uint32_t id, const uint8_t* data, uint32_t size, uint32_t
     }
     /* Room signalled before this write does not count for it. */
     (void)hw_isr_count_take(&(uart->writable));
-    status = g_uart.port.write(g_uart.port.context, uart->uart, data, size, out_written);
+    status = g_uart_port->write(g_uart_port->context, uart->uart, data, size, out_written);
     if (status == HW_STATUS_OK && *out_written > size)
     {
         *out_written = size;
@@ -347,7 +350,7 @@ HwStatus hw_uart_write(uint32_t id, const uint8_t* data, uint32_t size, uint32_t
 
 HwStatus hw_uart_wait_writable(uint32_t id, uint32_t timeout_ms)
 {
-    HwUart* uart = hw_uart_slot(id);
+    HwUartState* uart = hw_uart_slot(id);
     HwStatus status = HW_STATUS_OK;
 
     if (uart == NULL || uart->owner == 0U)
@@ -373,7 +376,7 @@ HwStatus hw_uart_wait_writable(uint32_t id, uint32_t timeout_ms)
 
 HwStatus hw_uart_get(uint32_t id, uint32_t property, uint32_t* out_value)
 {
-    HwUart* uart = hw_uart_slot(id);
+    HwUartState* uart = hw_uart_slot(id);
 
     if (uart == NULL || uart->owner == 0U)
     {
@@ -391,7 +394,7 @@ HwStatus hw_uart_get(uint32_t id, uint32_t property, uint32_t* out_value)
 
 uint8_t hw_uart_ready(uint32_t id)
 {
-    HwUart* uart = hw_uart_slot(id);
+    HwUartState* uart = hw_uart_slot(id);
     return uart != NULL && uart->owner != 0U && hw_uart_available(uart) > 0U;
 }
 
@@ -408,6 +411,7 @@ void hw_uart_shutdown(void)
         }
     }
     memset(&g_uart, 0, sizeof(g_uart));
+    g_uart_port = &hw_uart_no_port;
 }
 
 /* ---------------------------------------------------------------------------
@@ -428,7 +432,7 @@ static void hw_uart_save(HwSystemStream* stream)
     hw_host_system_put32(stream, count);
     for (index = 0U; index < HW_UART_MAX; ++index)
     {
-        HwUart* uart = g_uart.uarts[index];
+        HwUartState* uart = g_uart.uarts[index];
         uint32_t tail = 0U;
         uint32_t head = 0U;
 
@@ -467,7 +471,7 @@ static void hw_uart_restore(HwSystemStream* stream)
         uint32_t format = hw_host_system_get32(stream);
         uint8_t send_blocked = (uint8_t)hw_host_system_get_max(stream, 1U);
         uint32_t unread = hw_host_system_get_max(stream, HW_UART_RX_BUFFER);
-        HwUart* uart = NULL;
+        HwUartState* uart = NULL;
         uint32_t actual = 0U;
         uint32_t id = 0U;
         uint32_t index = 0U;
@@ -475,7 +479,7 @@ static void hw_uart_restore(HwSystemStream* stream)
 
         for (index = 0U; index < HW_UART_MAX && hw_host_system_ok(stream); ++index)
         {
-            HwUart* entry = g_uart.uarts[index];
+            HwUartState* entry = g_uart.uarts[index];
             if (uart == NULL && entry != NULL && entry->name_length == length && memcmp(entry->name, name, length) == 0)
             {
                 uart = entry;
@@ -491,7 +495,7 @@ static void hw_uart_restore(HwSystemStream* stream)
             hw_host_system_fail(stream, HW_STATUS_INVALID_ARGUMENT);
             return;
         }
-        if (uart != NULL && g_uart.has_port && uart->rx == NULL)
+        if (uart != NULL && (g_uart_port != &hw_uart_no_port) && uart->rx == NULL)
         {
             uart->rx = (uint8_t*)malloc(HW_UART_RX_BUFFER);
             if (uart->rx == NULL)
@@ -500,8 +504,8 @@ static void hw_uart_restore(HwSystemStream* stream)
                 return;
             }
         }
-        status = uart != NULL && g_uart.has_port
-            ? g_uart.port.configure(g_uart.port.context, uart->uart, baud, format, &actual)
+        status = uart != NULL && (g_uart_port != &hw_uart_no_port)
+            ? g_uart_port->configure(g_uart_port->context, uart->uart, baud, format, &actual)
             : HW_STATUS_FILE_NOT_FOUND;
         if (status == HW_STATUS_OK)
         {
@@ -521,7 +525,7 @@ static void hw_uart_restore(HwSystemStream* stream)
         }
         hw_host_system_skip(stream, unread);
         hw_host_system_device(stream, &hw_uart_driver, old_id, 0U,
-                         uart != NULL && g_uart.has_port ? "a device it held cannot be set up" : NULL);
+                         uart != NULL && (g_uart_port != &hw_uart_no_port) ? "a device it held cannot be set up" : NULL);
     }
 }
 #endif
@@ -686,3 +690,24 @@ const HwDriver hw_uart_driver =
 #endif
 };
 
+/* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
+
+static WmResult hw_uart_port_attach(const WmPart* part)
+{
+    return hw_part_result(hw_uart_port_set((const HwUartPort*)part));
+}
+
+static WmResult hw_uart_port_detach(const WmPart* part)
+{
+    (void)part;
+    return hw_part_result(hw_uart_port_set(NULL));
+}
+
+static WmResult hw_uart_part_attach(const WmPart* part)
+{
+    const HwUart* p = (const HwUart*)part;
+    return hw_part_result(hw_uart_add(p->name, p->number, p->max_baud));
+}
+
+const WmPartKind hw_uart_port = {"uart port", hw_uart_port_attach, hw_uart_port_detach};
+const WmPartKind hw_uart = {"uart", hw_uart_part_attach, NULL};

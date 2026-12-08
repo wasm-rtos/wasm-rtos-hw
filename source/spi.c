@@ -24,19 +24,23 @@ typedef struct HwSpiDevice
 } HwSpiDevice;
 
 /* A bus with room for a transfer's ops. */
-typedef struct HwSpiBus
+typedef struct HwSpiBusState
 {
     HwBus bus;
     HwSpiOp ops[HW_BUS_MAX_OPS];
-} HwSpiBus;
+} HwSpiBusState;
+
+/* No port: every function NULL, as a port cleared to zeros was. */
+static const HwSpiPort hw_spi_no_port;
 
 static struct
 {
-    HwSpiPort port;
-    uint8_t has_port;
     HwBus* buses[HW_SPI_MAX_BUSES];
     HwSpiDevice devices[HW_SPI_MAX_DEVICES];
 } g_spi;
+/* The port listed (it stays while attached), or the empty one: never NULL. A variable of its own, so the
+ * state above stays zeros (.bss) and only this pointer has an initial value. */
+static const HwSpiPort* g_spi_port = &hw_spi_no_port;
 
 extern const HwBusKind hw_spi_kind;
 
@@ -44,16 +48,14 @@ HwStatus hw_spi_port_set(const HwSpiPort* port)
 {
     if (port == NULL)
     {
-        memset(&g_spi.port, 0, sizeof(g_spi.port));
-        g_spi.has_port = 0U;
+        g_spi_port = &hw_spi_no_port;
         return HW_STATUS_OK;
     }
     if (port->transaction == NULL)
     {
         return HW_STATUS_INVALID_ARGUMENT;
     }
-    g_spi.port = *port;
-    g_spi.has_port = 1U;
+    g_spi_port = port;
     return HW_STATUS_OK;
 }
 
@@ -103,7 +105,7 @@ HwStatus hw_spi_open(const char* bus_name, uint32_t bus_length, const char* cs, 
     HwStatus status = HW_STATUS_OK;
     uint32_t index = 0U;
 
-    if (!g_spi.has_port)
+    if (g_spi_port == &hw_spi_no_port)
     {
         return HW_STATUS_UNSUPPORTED;
     }
@@ -178,7 +180,7 @@ HwStatus hw_spi_transaction(uint32_t id, const HwSpiOp* ops, uint32_t count)
     {
         return HW_STATUS_INVALID_ARGUMENT;
     }
-    if (!g_spi.has_port)
+    if (g_spi_port == &hw_spi_no_port)
     {
         return HW_STATUS_UNSUPPORTED;
     }
@@ -198,21 +200,22 @@ void hw_spi_shutdown(void)
 {
     hw_bus_shutdown(&hw_spi_kind);
     memset(&g_spi, 0, sizeof(g_spi));
+    g_spi_port = &hw_spi_no_port;
 }
 
 /* ---- What bus.c asks of the kind ------------------------------------------- */
 
 static HwStatus hw_spi_run(HwBus* bus)
 {
-    return g_spi.port.transaction(g_spi.port.context, bus->bus, bus->mode, bus->transfer_hz, ((HwSpiBus*)bus)->ops,
+    return g_spi_port->transaction(g_spi_port->context, bus->bus, bus->mode, bus->transfer_hz, ((HwSpiBusState*)bus)->ops,
                                   bus->count);
 }
 
 static void hw_spi_finish(HwBus* bus)
 {
-    if (g_spi.port.finish != NULL)
+    if (g_spi_port->finish != NULL)
     {
-        g_spi.port.finish(g_spi.port.context, bus->bus);
+        g_spi_port->finish(g_spi_port->context, bus->bus);
     }
 }
 
@@ -276,7 +279,7 @@ static uint8_t hw_spi_restore_device(HwSystemStream* stream, HwBusDevice* on, co
     {
         device->cs = hw_host_system_device_id(stream, &hw_gpio_driver, old_cs, gone);
     }
-    if (bus == NULL || !g_spi.has_port || (old_cs != 0U && device->cs == 0U))
+    if (bus == NULL || g_spi_port == &hw_spi_no_port || (old_cs != 0U && device->cs == 0U))
     {
         if (device->cs != 0U)
         {
@@ -295,8 +298,8 @@ const HwBusKind hw_spi_kind = {
     .device_max = HW_SPI_MAX_DEVICES,
     .op_record = 16U,
     .op_size = sizeof(HwSpiOp),
-    .bus_size = sizeof(HwSpiBus),
-    .ops_offset = offsetof(HwSpiBus, ops),
+    .bus_size = sizeof(HwSpiBusState),
+    .ops_offset = offsetof(HwSpiBusState, ops),
     .device_size = sizeof(HwSpiDevice),
     .buses = g_spi.buses,
     .devices = (uint8_t*)g_spi.devices,
@@ -401,3 +404,25 @@ const HwDriver hw_spi_driver =
     .restore = hw_spi_restore,
 #endif
 };
+
+/* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
+
+static WmResult hw_spi_port_attach(const WmPart* part)
+{
+    return hw_part_result(hw_spi_port_set((const HwSpiPort*)part));
+}
+
+static WmResult hw_spi_port_detach(const WmPart* part)
+{
+    (void)part;
+    return hw_part_result(hw_spi_port_set(NULL));
+}
+
+static WmResult hw_spi_bus_part_attach(const WmPart* part)
+{
+    const HwSpiBus* p = (const HwSpiBus*)part;
+    return hw_part_result(hw_spi_add_bus(p->name, p->bus, p->max_hz));
+}
+
+const WmPartKind hw_spi_port = {"spi port", hw_spi_port_attach, hw_spi_port_detach};
+const WmPartKind hw_spi_bus = {"spi bus", hw_spi_bus_part_attach, NULL};

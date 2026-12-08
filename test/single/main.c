@@ -96,7 +96,11 @@ static WmResult resolve(void* context, const char* module, uint32_t module_lengt
 
 int main(void)
 {
-    static const HwGpioPort gpio = {NULL, pin_configure, pin_write, pin_read};
+    static const HwGpioPort gpio = {&hw_gpio_port, NULL, pin_configure, pin_write, pin_read};
+    static const HwPin led = {&hw_pin, "led", LED, HW_GPIO_CAN_OUTPUT, 0};
+    static const HwPin button = {&hw_pin, "button", BUTTON, HW_GPIO_CAN_INPUT | HW_GPIO_CAN_PULL_UP | HW_GPIO_CAN_EDGES, 0};
+    /* The board as parts: the port before its pins. */
+    static const WmPart* const board[] = {&gpio.part, &led.part, &button.part};
     WmModule* module = NULL;
     WmInstance* instance = NULL;
     WmRuntime* runtime;
@@ -108,9 +112,11 @@ int main(void)
     unsigned long slices = 0;
 
     hw_single_init(now_ms, idle);
-    hw_gpio_port_set(&gpio);
-    hw_gpio_add_pin("led", LED, HW_GPIO_CAN_OUTPUT, 0);
-    hw_gpio_add_pin("button", BUTTON, HW_GPIO_CAN_INPUT | HW_GPIO_CAN_PULL_UP | HW_GPIO_CAN_EDGES, 0);
+    if ((r = wm_parts_attach(board, WM_COUNT(board))))
+    {
+        printf("part %s: %s\n", (*wm_part_failed())->name, r);
+        return 1;
+    }
 
     runtime = wm_runtime_new(store, 1024, 16);
     if ((r = wm_module_load(&module, store, blink_wasm, blink_wasm_len)) ||
@@ -134,6 +140,7 @@ int main(void)
     printf("blink: %s, result %d (presses), led on %u times, %lu slices\n", r ? r : "ended", (int)result, g_led_on,
            slices);
     wm_store_free(store);
+    wm_parts_detach_all();
     hw_single_shutdown();
     wm_wasi_free();
     return r != NULL || (int)result != 1 || g_led_on != 5;

@@ -66,6 +66,28 @@ from the scheduler or a host call, one at a time, unless said otherwise.
 `hw.h` describes each in detail; drivers of your own and each port's rules
 are in [docs/porting.md](docs/porting.md).
 
+### A board as parts
+
+A board lists its ports and what is on them, a port before what needs it
+(`wm.h` parts, the engine's decision 35); what no list names is not
+linked. Each port, pin, bus, channel and device is a constant structure
+whose first field is its kind, and the list is pointers to them:
+
+```c
+static const HwGpioPort gpio = { &hw_gpio_port, NULL, pin_configure, pin_write, pin_read };
+static const HwPin led = { &hw_pin, "led", 2, HW_GPIO_CAN_OUTPUT, HW_GPIO_ACTIVE_LOW };
+static const HwSpiPort spi = { &hw_spi_port, NULL, spi_transaction, NULL };
+static const HwSpiBus spi0 = { &hw_spi_bus, "spi0", 0, 20000000 };
+
+static const WmPart* const board[] = { &gpio.part, &led.part, &spi.part, &spi0.part };
+wm_parts_attach(board, WM_COUNT(board));     /* or in the kernel's list (os_init) */
+```
+
+A list can be one part of another (`WmPartList`): the whole board in the
+system's list. A port can be detached (`wm_part_detach`): its programs
+then get `-WR_EUNSUPPORTED`. Each section below gives its structures; the
+kind of each is its type's name in lower case (`HwSpiBus`: `hw_spi_bus`).
+
 ### Results
 
 ```c
@@ -129,19 +151,19 @@ typedef enum HwStatus
 #define HW_GPIO_CAN_PWM        0x40U
 #define HW_GPIO_CAN_PULSE      0x80U
 #define HW_GPIO_CAN_ALL        0xFFU
-/* hw_gpio_add_pin options: the board inverts the pin, so programs see 1 for "on" */
+/* HwPin options: the board inverts the pin, so programs see 1 for "on" */
 #define HW_GPIO_ACTIVE_LOW 0x01U
 #define HW_GPIO_NAME_MAX 32U
 
 typedef struct HwGpioPort
 {
+    WmPart part;   /* hw_gpio_port */
     void* context;
     HwStatus (*configure)(void* context, uint32_t pin, uint32_t flags);
     HwStatus (*write)(void* context, uint32_t pin, uint8_t level);
     HwStatus (*read)(void* context, uint32_t pin, uint8_t* out_level);
 } HwGpioPort;
-HwStatus hw_gpio_port_set(const HwGpioPort* port);
-HwStatus hw_gpio_add_pin(const char* name, uint32_t pin, uint32_t capabilities, uint32_t options);
+typedef struct HwPin { WmPart part; const char* name; uint32_t pin; uint32_t capabilities; uint32_t options; } HwPin;
 void     hw_gpio_edge(uint32_t pin, uint32_t edges);   /* from its interrupt handler */
 
 /* Deep sleep: the pins programs wait on, and their edges, to arm as wake sources. */
@@ -178,6 +200,7 @@ typedef struct HwDisplayInfo
 } HwDisplayInfo;
 typedef struct HwDisplayPort
 {
+    WmPart part;   /* hw_display_port */
     void* context;
     HwStatus (*write)(void* context, uint32_t display, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
                       uint32_t format, const void* pixels, uint32_t size);
@@ -186,8 +209,7 @@ typedef struct HwDisplayPort
     HwStatus (*flush)(void* context, uint32_t display);
     HwStatus (*set_brightness)(void* context, uint32_t display, uint8_t level);
 } HwDisplayPort;
-HwStatus hw_display_port_set(const HwDisplayPort* port);
-HwStatus hw_display_add(const char* name, uint32_t display, const HwDisplayInfo* info);
+typedef struct HwDisplay { WmPart part; const char* name; uint32_t display; const HwDisplayInfo* info; } HwDisplay;
 ```
 
 ### Input
@@ -212,7 +234,7 @@ typedef struct HwInputInfo
     uint16_t repeat_delay_ms;    /* keys held this long start repeating; 0: never */
     uint16_t repeat_interval_ms; /* then repeat this often */
 } HwInputInfo;
-HwStatus hw_input_add(const char* name, uint32_t device, const HwInputInfo* info);
+typedef struct HwInput { WmPart part; const char* name; uint32_t device; const HwInputInfo* info; } HwInput;
 
 /* From its interrupt handler or poll: codes are the Linux input codes. */
 HwStatus hw_input_key(uint32_t device, uint32_t code, uint8_t down);
@@ -247,13 +269,13 @@ typedef struct HwI2cOp
 } HwI2cOp;
 typedef struct HwI2cPort
 {
+    WmPart part;   /* hw_i2c_port */
     void* context;
     HwStatus (*transaction)(void* context, uint32_t bus, uint32_t address, uint32_t frequency_hz,
                             const HwI2cOp* ops, uint32_t count);   /* HW_STATUS_NACK: no device at address */
     void (*finish)(void* context, uint32_t bus);                    /* may be NULL */
 } HwI2cPort;
-HwStatus hw_i2c_port_set(const HwI2cPort* port);
-HwStatus hw_i2c_add_bus(const char* name, uint32_t bus, uint32_t frequency_hz);
+typedef struct HwI2cBus { WmPart part; const char* name; uint32_t bus; uint32_t frequency_hz; } HwI2cBus;
 
 #define HW_SPI_WRITE    1U
 #define HW_SPI_READ     2U
@@ -271,13 +293,13 @@ typedef struct HwSpiOp
 #define HW_SPI_LSB_FIRST 0x04U
 typedef struct HwSpiPort
 {
+    WmPart part;   /* hw_spi_port */
     void* context;
     HwStatus (*transaction)(void* context, uint32_t bus, uint32_t mode, uint32_t frequency_hz,
                             const HwSpiOp* ops, uint32_t count);   /* chip select is a pin the library drives */
     void (*finish)(void* context, uint32_t bus);
 } HwSpiPort;
-HwStatus hw_spi_port_set(const HwSpiPort* port);
-HwStatus hw_spi_add_bus(const char* name, uint32_t bus, uint32_t max_hz);
+typedef struct HwSpiBus { WmPart part; const char* name; uint32_t bus; uint32_t max_hz; } HwSpiBus;
 
 #define HW_ONEWIRE_WRITE      1U
 #define HW_ONEWIRE_READ       2U
@@ -295,14 +317,15 @@ typedef struct HwOneWireOp
 } HwOneWireOp;
 typedef struct HwOneWirePort
 {
+    WmPart part;   /* hw_onewire_port */
     void* context;
     HwStatus (*transaction)(void* context, uint32_t bus, const HwOneWireOp* ops, uint32_t count);
     /* optional, one step of a ROM search: bit 0 the bit, bit 1 its complement, bit 2 the direction written */
     HwStatus (*triplet)(void* context, uint32_t bus, uint8_t direction, uint8_t* out_bits);
     void (*finish)(void* context, uint32_t bus);
 } HwOneWirePort;
-HwStatus hw_onewire_port_set(const HwOneWirePort* port);
-HwStatus hw_onewire_add_bus(const char* name, uint32_t bus);   /* on a pin, named after it: "gpio4" */
+/* on a pin, named after it: "gpio4" */
+typedef struct HwOneWireBus { WmPart part; const char* name; uint32_t bus; } HwOneWireBus;
 ```
 
 ### Analog inputs and outputs
@@ -316,12 +339,12 @@ typedef struct HwAdcInfo
 } HwAdcInfo;
 typedef struct HwAdcPort
 {
+    WmPart part;   /* hw_adc_port */
     void* context;
     HwStatus (*read)(void* context, uint32_t channel, uint32_t* out_raw);
     HwStatus (*read_mv)(void* context, uint32_t channel, uint32_t* out_mv);   /* calibrated where the chip can */
 } HwAdcPort;
-HwStatus hw_adc_port_set(const HwAdcPort* port);
-HwStatus hw_adc_add_channel(const char* name, uint32_t channel, const HwAdcInfo* info);
+typedef struct HwAdcChannel { WmPart part; const char* name; uint32_t channel; const HwAdcInfo* info; } HwAdcChannel;
 
 #define HW_DAC_NAME_MAX 32U
 typedef struct HwDacInfo
@@ -331,13 +354,14 @@ typedef struct HwDacInfo
 } HwDacInfo;
 typedef struct HwDacPort
 {
+    WmPart part;   /* hw_dac_port */
     void* context;
     HwStatus (*start)(void* context, uint32_t channel);
     HwStatus (*write)(void* context, uint32_t channel, uint32_t raw);
     void (*stop)(void* context, uint32_t channel);
 } HwDacPort;
-HwStatus hw_dac_port_set(const HwDacPort* port);
-HwStatus hw_dac_add_channel(const char* name, uint32_t channel, const HwDacInfo* info);   /* "gpio25": that pin */
+/* named "gpio25": that pin, taken while a program uses it */
+typedef struct HwDacChannel { WmPart part; const char* name; uint32_t channel; const HwDacInfo* info; } HwDacChannel;
 ```
 
 ### PWM and pulse trains
@@ -348,13 +372,13 @@ Both run on pins registered with `HW_GPIO_CAN_PWM` or `HW_GPIO_CAN_PULSE`.
 #define HW_PWM_DUTY_MAX 65535U
 typedef struct HwPwmPort
 {
+    WmPart part;   /* hw_pwm_port */
     void* context;
     HwStatus (*start)(void* context, uint32_t pin, uint32_t frequency_hz, uint32_t duty, uint32_t* out_frequency_hz);
     HwStatus (*set_duty)(void* context, uint32_t pin, uint32_t duty);
     HwStatus (*set_frequency)(void* context, uint32_t pin, uint32_t frequency_hz, uint32_t* out_frequency_hz);
     void (*stop)(void* context, uint32_t pin);
 } HwPwmPort;
-HwStatus hw_pwm_port_set(const HwPwmPort* port);
 
 #define HW_PULSE_HIGH       0x80000000U
 #define HW_PULSE_TIME_MASK  0x7FFFFFFFU
@@ -362,6 +386,7 @@ HwStatus hw_pwm_port_set(const HwPwmPort* port);
 #define HW_PULSE_IDLE_HIGH  0x02U  /* outputs: the level between trains */
 typedef struct HwPulsePort
 {
+    WmPart part;   /* hw_pulse_port */
     void* context;
     HwStatus (*configure)(void* context, uint32_t pin, uint32_t flags);
     HwStatus (*send)(void* context, uint32_t pin, const uint32_t* items, uint32_t count, uint32_t carrier_hz);
@@ -372,7 +397,6 @@ typedef struct HwPulsePort
     void (*release)(void* context, uint32_t pin);
     uint32_t resolution_ns;
 } HwPulsePort;
-HwStatus hw_pulse_port_set(const HwPulsePort* port);
 void     hw_pulse_complete(uint32_t pin, HwStatus status, uint32_t count);   /* a PENDING train ended */
 ```
 
@@ -387,13 +411,13 @@ void     hw_pulse_complete(uint32_t pin, HwStatus status, uint32_t count);   /* 
 #define HW_UART_FLOW_RTS_CTS 0x10U
 typedef struct HwUartPort
 {
+    WmPart part;   /* hw_uart_port */
     void* context;
     HwStatus (*configure)(void* context, uint32_t uart, uint32_t baud, uint32_t format, uint32_t* out_baud);
     HwStatus (*write)(void* context, uint32_t uart, const uint8_t* data, uint32_t size, uint32_t* out_written);
     void (*close)(void* context, uint32_t uart);   /* may be NULL */
 } HwUartPort;
-HwStatus hw_uart_port_set(const HwUartPort* port);
-HwStatus hw_uart_add(const char* name, uint32_t uart, uint32_t max_baud);
+typedef struct HwUart { WmPart part; const char* name; uint32_t number; uint32_t max_baud; } HwUart;
 /* From its interrupt handler: */
 void hw_uart_receive(uint32_t uart, const uint8_t* data, uint32_t size);
 void hw_uart_error(uint32_t uart);
@@ -419,6 +443,7 @@ typedef struct HwCounterInfo
 } HwCounterInfo;
 typedef struct HwCounterPort
 {
+    WmPart part;   /* hw_counter_port */
     void* context;
     HwStatus (*start)(void* context, uint32_t unit, uint32_t mode, uint32_t filter_ns, uint32_t* out_filter_ns);
     HwStatus (*read)(void* context, uint32_t unit, int32_t* out_count);
@@ -426,8 +451,7 @@ typedef struct HwCounterPort
     HwStatus (*watch)(void* context, uint32_t unit, int32_t low, int32_t high);   /* may be NULL: polled */
     void (*stop)(void* context, uint32_t unit);
 } HwCounterPort;
-HwStatus hw_counter_port_set(const HwCounterPort* port);
-HwStatus hw_counter_add(const char* name, uint32_t unit, const HwCounterInfo* info);
+typedef struct HwCounter { WmPart part; const char* name; uint32_t unit; const HwCounterInfo* info; } HwCounter;
 void     hw_counter_event(uint32_t unit);   /* from its interrupt handler: the count left the window watched */
 ```
 
@@ -787,21 +811,21 @@ int32_t wr_dac_get(int32_t output, uint32_t property);
 
 ## Devices
 
-| Interface | Joins with | Limits (default) |
+| Interface | Parts | Limits (default) |
 |---|---|---|
-| `gpio` | `hw_gpio_add_pin` | `HW_GPIO_MAX_PINS` / `HW_GPIO_MAX_NAMES` (32 / 64): pins and pin names |
-| `display` | `hw_display_add` | `HW_DISPLAY_MAX` (2) |
-| `input` | `hw_input_add` | `HW_INPUT_MAX` / `HW_INPUT_QUEUE` / `HW_INPUT_MAX_HELD` (8 / 32 / 4): devices, events queued per device (16 bytes each), keys tracked for long press and repeat |
-| `i2c` | `hw_i2c_add_bus` | `HW_I2C_MAX_BUSES` / `HW_I2C_MAX_DEVICES` (2 / 16): buses, and addresses programs hold open at once |
-| `spi` | `hw_spi_add_bus` | `HW_SPI_MAX_BUSES` / `HW_SPI_MAX_DEVICES` (2 / 8) |
-| `onewire` | `hw_onewire_add_bus` | `HW_ONEWIRE_MAX_BUSES` / `HW_ONEWIRE_MAX_DEVICES` (2 / 8) |
+| `gpio` | `HwGpioPort`, `HwPin` | `HW_GPIO_MAX_PINS` / `HW_GPIO_MAX_NAMES` (32 / 64): pins and pin names |
+| `display` | `HwDisplayPort`, `HwDisplay` | `HW_DISPLAY_MAX` (2) |
+| `input` | `HwInput` | `HW_INPUT_MAX` / `HW_INPUT_QUEUE` / `HW_INPUT_MAX_HELD` (8 / 32 / 4): devices, events queued per device (16 bytes each), keys tracked for long press and repeat |
+| `i2c` | `HwI2cPort`, `HwI2cBus` | `HW_I2C_MAX_BUSES` / `HW_I2C_MAX_DEVICES` (2 / 16): buses, and addresses programs hold open at once |
+| `spi` | `HwSpiPort`, `HwSpiBus` | `HW_SPI_MAX_BUSES` / `HW_SPI_MAX_DEVICES` (2 / 8) |
+| `onewire` | `HwOneWirePort`, `HwOneWireBus` | `HW_ONEWIRE_MAX_BUSES` / `HW_ONEWIRE_MAX_DEVICES` (2 / 8) |
 | | | `HW_BUS_MAX_OPS` (16): ops in one bus transaction |
-| `adc` | `hw_adc_add_channel` | `HW_ADC_MAX` (8) |
-| `dac` | `hw_dac_add_channel` | `HW_DAC_MAX` (4) |
-| `pwm` | `hw_pwm_port_set` | `HW_PWM_MAX` (8): outputs at once, on GPIO pins with `HW_GPIO_CAN_PWM` |
-| `pulse` | `hw_pulse_port_set` | `HW_PULSE_MAX` (4): channels at once, on GPIO pins with `HW_GPIO_CAN_PULSE` |
-| `uart` | `hw_uart_add` | `HW_UART_MAX` / `HW_UART_RX_BUFFER` (4 / 256): ports, and received bytes kept per port |
-| `counter` | `hw_counter_add` | `HW_COUNTER_MAX` / `HW_COUNTER_POLL_MS` (4 / 10): counters, and how often the library reads watched counters whose hardware cannot watch |
+| `adc` | `HwAdcPort`, `HwAdcChannel` | `HW_ADC_MAX` (8) |
+| `dac` | `HwDacPort`, `HwDacChannel` | `HW_DAC_MAX` (4) |
+| `pwm` | `HwPwmPort` | `HW_PWM_MAX` (8): outputs at once, on GPIO pins with `HW_GPIO_CAN_PWM` |
+| `pulse` | `HwPulsePort` | `HW_PULSE_MAX` (4): channels at once, on GPIO pins with `HW_GPIO_CAN_PULSE` |
+| `uart` | `HwUartPort`, `HwUart` | `HW_UART_MAX` / `HW_UART_RX_BUFFER` (4 / 256): ports, and received bytes kept per port |
+| `counter` | `HwCounterPort`, `HwCounter` | `HW_COUNTER_MAX` / `HW_COUNTER_POLL_MS` (4 / 10): counters, and how often the library reads watched counters whose hardware cannot watch |
 
 The `*_MAX` limits are slots: each costs a pointer. A pin, display, input
 device, bus, serial port or analog channel takes memory when the platform
@@ -810,7 +834,7 @@ serial port's receive buffer from the first time a program opens it (it
 stays, as interrupt handlers write into it). A board with a few devices
 spends a few hundred bytes on them.
 
-A driver of your own is a `HwDriver` added with `hw_driver_add`: see
+A driver of your own is a `HwDriver`, a part (`hw_driver`) of the board's list: see
 [docs/porting.md](docs/porting.md#drivers-of-your-own), which also explains
 each port.
 

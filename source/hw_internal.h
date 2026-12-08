@@ -6,6 +6,84 @@
 #include "../include/hw_driver.h"
 #include "hw_isr.h"
 
+/* ---- What the parts attach (hw.h: HwGpioPort, HwPin, ...; a board lists parts) -------------------------- */
+
+/* NULL removes the port; programs then get -WR_EUNSUPPORTED. */
+HwStatus hw_gpio_port_set(const HwGpioPort* port);
+
+/*
+ * Make a pin available to programs under name. Registering another name for
+ * the same pin needs the same capabilities and options. HW_STATUS_BUSY when
+ * the name is taken, HW_STATUS_LIMIT_REACHED past HW_GPIO_MAX_PINS or
+ * HW_GPIO_MAX_NAMES.
+ */
+HwStatus hw_gpio_add_pin(const char* name, uint32_t pin, uint32_t capabilities, uint32_t options);
+
+/* NULL removes the port; programs then get -WR_EUNSUPPORTED. */
+HwStatus hw_display_port_set(const HwDisplayPort* port);
+
+/*
+ * Make display number display available to programs under name.
+ * HW_STATUS_BUSY when the name or number is taken, HW_STATUS_LIMIT_REACHED
+ * past HW_DISPLAY_MAX.
+ */
+HwStatus hw_display_add(const char* name, uint32_t display, const HwDisplayInfo* info);
+
+/* HW_STATUS_BUSY when the name or number is taken, HW_STATUS_LIMIT_REACHED past HW_INPUT_MAX. */
+HwStatus hw_input_add(const char* name, uint32_t device, const HwInputInfo* info);
+
+/* NULL removes the port; programs then get -WR_EUNSUPPORTED. */
+HwStatus hw_i2c_port_set(const HwI2cPort* port);
+
+/* HW_STATUS_BUSY when the name or number is taken, HW_STATUS_LIMIT_REACHED past HW_I2C_MAX_BUSES. */
+HwStatus hw_i2c_add_bus(const char* name, uint32_t bus, uint32_t frequency_hz);
+
+HwStatus hw_spi_port_set(const HwSpiPort* port);
+
+/* max_hz caps what programs ask for. */
+HwStatus hw_spi_add_bus(const char* name, uint32_t bus, uint32_t max_hz);
+
+HwStatus hw_onewire_port_set(const HwOneWirePort* port);
+
+/*
+ * A bus on a pin is best registered under the pin's name ("gpio4"), which
+ * is what Arduino's OneWire(4) opens.
+ */
+HwStatus hw_onewire_add_bus(const char* name, uint32_t bus);
+
+HwStatus hw_adc_port_set(const HwAdcPort* port);
+
+/* HW_STATUS_BUSY when the name or number is taken, HW_STATUS_LIMIT_REACHED past HW_ADC_MAX. */
+HwStatus hw_adc_add_channel(const char* name, uint32_t channel, const HwAdcInfo* info);
+
+HwStatus hw_dac_port_set(const HwDacPort* port);
+
+/* HW_STATUS_BUSY when the name or number is taken, HW_STATUS_LIMIT_REACHED past HW_DAC_MAX. */
+HwStatus hw_dac_add_channel(const char* name, uint32_t channel, const HwDacInfo* info);
+
+HwStatus hw_pwm_port_set(const HwPwmPort* port);
+
+HwStatus hw_uart_port_set(const HwUartPort* port);
+
+/* max_baud caps what programs ask for (0: no cap). HW_STATUS_BUSY or HW_STATUS_LIMIT_REACHED as above. */
+HwStatus hw_uart_add(const char* name, uint32_t uart, uint32_t max_baud);
+
+HwStatus hw_counter_port_set(const HwCounterPort* port);
+
+/* HW_STATUS_BUSY when the name or number is taken, HW_STATUS_LIMIT_REACHED past HW_COUNTER_MAX. */
+HwStatus hw_counter_add(const char* name, uint32_t unit, const HwCounterInfo* info);
+
+HwStatus hw_pulse_port_set(const HwPulsePort* port);
+
+/* Add a driver; adding it again does nothing. HW_STATUS_LIMIT_REACHED past HW_MAX_DRIVERS. */
+HwStatus hw_driver_add(const HwDriver* driver);
+
+/* Every finished bus transaction to function; NULL stops tracing (bus.c, the kind hw_bus_tracer). */
+void hw_bus_trace_set(HwBusTraceFunction function, void* context);
+
+/* A setup call's status as a part's result (hw_driver.c). */
+WmResult hw_part_result(HwStatus status);
+
 /* ---- GPIO for programs (gpio.c) -------------------------------------------- */
 
 /*
@@ -124,7 +202,8 @@ typedef struct HwBus
 {
     const HwBusKind* kind;
     uint32_t bus;
-    char name[HW_BUS_NAME_MAX + 1U];
+    /* The part's own name: it stays while attached. */
+    const char* name;
     uint8_t name_length;
     uint32_t frequency_hz;
 

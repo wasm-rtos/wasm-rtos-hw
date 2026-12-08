@@ -58,7 +58,7 @@ HwStatus hw_bus_add(const HwBusKind* kind, const char* name, uint32_t bus, uint3
     slot->kind = kind;
     slot->ops = (uint8_t*)slot + kind->ops_offset;
     slot->bus = bus;
-    memcpy(slot->name, name, length);
+    slot->name = name;
     slot->name_length = (uint8_t)length;
     slot->frequency_hz = frequency_hz;
     buses[free_index] = slot;
@@ -117,6 +117,22 @@ void hw_bus_trace_set(HwBusTraceFunction function, void* context)
     g_bus_trace.function = function;
     g_bus_trace.context = function != NULL ? context : NULL;
 }
+
+static WmResult hw_bus_tracer_attach(const WmPart* part)
+{
+    const HwBusTracer* tracer = (const HwBusTracer*)part;
+    hw_bus_trace_set(tracer->function, tracer->context);
+    return NULL;
+}
+
+static WmResult hw_bus_tracer_detach(const WmPart* part)
+{
+    (void)part;
+    hw_bus_trace_set(NULL, NULL);
+    return NULL;
+}
+
+const WmPartKind hw_bus_tracer = {"bus tracer", hw_bus_tracer_attach, hw_bus_tracer_detach};
 
 /* A finished transaction, to the trace. */
 static void hw_bus_report(const HwBus* bus, HwStatus status)

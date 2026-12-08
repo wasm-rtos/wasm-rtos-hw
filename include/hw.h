@@ -11,6 +11,12 @@
 
 #include <stdint.h>
 
+#include "wm.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Results of the calls below; the operating system uses the same values. */
 typedef enum HwStatus
 {
@@ -52,7 +58,6 @@ typedef enum HwStatus
 /* A timeout that never ends. */
 #define HW_WAIT_FOREVER UINT32_MAX
 
-
 /*
  * GPIO. The platform drives the pins through a port; the library lends them
  * to programs by name. Register every pin a program may use, under the names
@@ -71,7 +76,7 @@ typedef enum HwStatus
 #define HW_GPIO_EDGE_RISING  0x40U
 #define HW_GPIO_EDGE_FALLING 0x80U
 
-/* What a pin can do (hw_gpio_add_pin capabilities). */
+/* What a pin can do (HwPin capabilities). */
 #define HW_GPIO_CAN_INPUT      0x01U
 #define HW_GPIO_CAN_OUTPUT     0x02U
 #define HW_GPIO_CAN_PULL_UP    0x04U
@@ -82,7 +87,7 @@ typedef enum HwStatus
 #define HW_GPIO_CAN_PULSE      0x80U
 #define HW_GPIO_CAN_ALL        0xFFU
 
-/* hw_gpio_add_pin options: the board inverts the pin, so programs see 1 for "on". */
+/* HwPin options: the board inverts the pin, so programs see 1 for "on". */
 #define HW_GPIO_ACTIVE_LOW 0x01U
 
 #define HW_GPIO_NAME_MAX 32U
@@ -95,22 +100,22 @@ typedef enum HwStatus
 
 typedef struct HwGpioPort
 {
+    WmPart part;   /* hw_gpio_port */
     void* context;
     HwStatus (*configure)(void* context, uint32_t pin, uint32_t flags);
     HwStatus (*write)(void* context, uint32_t pin, uint8_t level);
     HwStatus (*read)(void* context, uint32_t pin, uint8_t* out_level);
 } HwGpioPort;
-
-/* NULL removes the port; programs then get -WR_EUNSUPPORTED. */
-HwStatus hw_gpio_port_set(const HwGpioPort* port);
-
-/*
- * Make a pin available to programs under name. Registering another name for
- * the same pin needs the same capabilities and options. HW_STATUS_BUSY when
- * the name is taken, HW_STATUS_LIMIT_REACHED past HW_GPIO_MAX_PINS or
- * HW_GPIO_MAX_NAMES.
- */
-HwStatus hw_gpio_add_pin(const char* name, uint32_t pin, uint32_t capabilities, uint32_t options);
+/* A pin of the board, under the name programs open it by (kind hw_pin). */
+typedef struct HwPin
+{
+    WmPart part;
+    const char* name;
+    uint32_t pin;
+    uint32_t capabilities;
+    uint32_t options;
+} HwPin;
+extern const WmPartKind hw_gpio_port, hw_pin;
 
 /*
  * Report edges on a pin (HW_GPIO_EDGE_RISING and/or HW_GPIO_EDGE_FALLING).
@@ -189,6 +194,7 @@ typedef struct HwDisplayInfo
  */
 typedef struct HwDisplayPort
 {
+    WmPart part;   /* hw_display_port */
     void* context;
     HwStatus (*write)(void* context, uint32_t display, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
                       uint32_t format, const void* pixels, uint32_t size);
@@ -197,15 +203,15 @@ typedef struct HwDisplayPort
     HwStatus (*flush)(void* context, uint32_t display);
     HwStatus (*set_brightness)(void* context, uint32_t display, uint8_t level);
 } HwDisplayPort;
+typedef struct HwDisplay
+{
+    WmPart part;   /* hw_display */
+    const char* name;
+    uint32_t display;
+    const HwDisplayInfo* info;
+} HwDisplay;
+extern const WmPartKind hw_display_port, hw_display;
 
-/* NULL removes the port; programs then get -WR_EUNSUPPORTED. */
-HwStatus hw_display_port_set(const HwDisplayPort* port);
-/*
- * Make display number display available to programs under name.
- * HW_STATUS_BUSY when the name or number is taken, HW_STATUS_LIMIT_REACHED
- * past HW_DISPLAY_MAX.
- */
-HwStatus hw_display_add(const char* name, uint32_t display, const HwDisplayInfo* info);
 /* The id of the task that owns a display, 0 when it is free or unknown. */
 uint32_t hw_display_get_owner(uint32_t display);
 
@@ -250,9 +256,15 @@ typedef struct HwInputInfo
     uint16_t repeat_delay_ms;    /* keys held this long start repeating; 0: never */
     uint16_t repeat_interval_ms; /* then repeat this often */
 } HwInputInfo;
+typedef struct HwInput
+{
+    WmPart part;   /* hw_input */
+    const char* name;
+    uint32_t device;
+    const HwInputInfo* info;
+} HwInput;
+extern const WmPartKind hw_input;
 
-/* HW_STATUS_BUSY when the name or number is taken, HW_STATUS_LIMIT_REACHED past HW_INPUT_MAX. */
-HwStatus hw_input_add(const char* name, uint32_t device, const HwInputInfo* info);
 /* A key or button went down (1) or up (0). */
 HwStatus hw_input_key(uint32_t device, uint32_t code, uint8_t down);
 /* steps detents on axis code (REL_*), positive clockwise. */
@@ -347,16 +359,21 @@ typedef struct HwOneWireOp
 
 typedef struct HwI2cPort
 {
+    WmPart part;   /* hw_i2c_port */
     void* context;
     HwStatus (*transaction)(void* context, uint32_t bus, uint32_t address, uint32_t frequency_hz,
                             const HwI2cOp* ops, uint32_t count);
     void (*finish)(void* context, uint32_t bus);
 } HwI2cPort;
+typedef struct HwI2cBus
+{
+    WmPart part;   /* hw_i2c_bus */
+    const char* name;
+    uint32_t bus;
+    uint32_t frequency_hz;
+} HwI2cBus;
+extern const WmPartKind hw_i2c_port, hw_i2c_bus;
 
-/* NULL removes the port; programs then get -WR_EUNSUPPORTED. */
-HwStatus hw_i2c_port_set(const HwI2cPort* port);
-/* HW_STATUS_BUSY when the name or number is taken, HW_STATUS_LIMIT_REACHED past HW_I2C_MAX_BUSES. */
-HwStatus hw_i2c_add_bus(const char* name, uint32_t bus, uint32_t frequency_hz);
 /* The id of the task that has address open on bus, 0 when none. */
 uint32_t hw_i2c_get_owner(uint32_t bus, uint32_t address);
 
@@ -380,15 +397,21 @@ uint32_t hw_i2c_get_owner(uint32_t bus, uint32_t address);
 
 typedef struct HwSpiPort
 {
+    WmPart part;   /* hw_spi_port */
     void* context;
     HwStatus (*transaction)(void* context, uint32_t bus, uint32_t mode, uint32_t frequency_hz,
                             const HwSpiOp* ops, uint32_t count);
     void (*finish)(void* context, uint32_t bus);
 } HwSpiPort;
+typedef struct HwSpiBus
+{
+    WmPart part;   /* hw_spi_bus */
+    const char* name;
+    uint32_t bus;
+    uint32_t max_hz;
+} HwSpiBus;
+extern const WmPartKind hw_spi_port, hw_spi_bus;
 
-HwStatus hw_spi_port_set(const HwSpiPort* port);
-/* max_hz caps what programs ask for. */
-HwStatus hw_spi_add_bus(const char* name, uint32_t bus, uint32_t max_hz);
 /* The id of the task that holds bus exclusively or has a device on it with chip select pin cs_pin; 0 when none. */
 uint32_t hw_spi_get_owner(uint32_t bus, uint32_t cs_pin);
 
@@ -429,18 +452,21 @@ uint32_t hw_spi_get_owner(uint32_t bus, uint32_t cs_pin);
 
 typedef struct HwOneWirePort
 {
+    WmPart part;   /* hw_onewire_port */
     void* context;
     HwStatus (*transaction)(void* context, uint32_t bus, const HwOneWireOp* ops, uint32_t count);
     HwStatus (*triplet)(void* context, uint32_t bus, uint8_t direction, uint8_t* out_bits);
     void (*finish)(void* context, uint32_t bus);
 } HwOneWirePort;
+/* A 1-Wire bus on a pin, named after it: "gpio4". */
+typedef struct HwOneWireBus
+{
+    WmPart part;   /* hw_onewire_bus */
+    const char* name;
+    uint32_t bus;
+} HwOneWireBus;
+extern const WmPartKind hw_onewire_port, hw_onewire_bus;
 
-HwStatus hw_onewire_port_set(const HwOneWirePort* port);
-/*
- * A bus on a pin is best registered under the pin's name ("gpio4"), which
- * is what Arduino's OneWire(4) opens.
- */
-HwStatus hw_onewire_add_bus(const char* name, uint32_t bus);
 /* The id of the task that has rom open on bus (HW_ONEWIRE_WHOLE_BUS: holds the bus), 0 when none. */
 uint32_t hw_onewire_get_owner(uint32_t bus, uint64_t rom);
 /* The 1-Wire CRC-8 (polynomial x^8 + x^5 + x^4 + 1) of length bytes. */
@@ -471,8 +497,14 @@ typedef struct HwBusTrace
 } HwBusTrace;
 
 typedef void (*HwBusTraceFunction)(void* context, const HwBusTrace* trace);
-/* NULL stops tracing. */
-void hw_bus_trace_set(HwBusTraceFunction function, void* context);
+/* Every finished transaction, to function (kind hw_bus_tracer); detached, tracing stops. */
+typedef struct HwBusTracer
+{
+    WmPart part;
+    HwBusTraceFunction function;
+    void* context;
+} HwBusTracer;
+extern const WmPartKind hw_bus_tracer;
 
 /*
  * The end of a transfer a port started with HW_STATUS_PENDING, with its
@@ -505,14 +537,19 @@ typedef struct HwAdcInfo
 
 typedef struct HwAdcPort
 {
+    WmPart part;   /* hw_adc_port */
     void* context;
     HwStatus (*read)(void* context, uint32_t channel, uint32_t* out_raw);
     HwStatus (*read_mv)(void* context, uint32_t channel, uint32_t* out_mv);
 } HwAdcPort;
-
-HwStatus hw_adc_port_set(const HwAdcPort* port);
-/* HW_STATUS_BUSY when the name or number is taken, HW_STATUS_LIMIT_REACHED past HW_ADC_MAX. */
-HwStatus hw_adc_add_channel(const char* name, uint32_t channel, const HwAdcInfo* info);
+typedef struct HwAdcChannel
+{
+    WmPart part;   /* hw_adc_channel */
+    const char* name;
+    uint32_t channel;
+    const HwAdcInfo* info;
+} HwAdcChannel;
+extern const WmPartKind hw_adc_port, hw_adc_channel;
 
 /*
  * Analog outputs, registered under the device profile's names. One program
@@ -539,15 +576,22 @@ typedef struct HwDacInfo
 
 typedef struct HwDacPort
 {
+    WmPart part;   /* hw_dac_port */
     void* context;
     HwStatus (*start)(void* context, uint32_t channel);
     HwStatus (*write)(void* context, uint32_t channel, uint32_t raw);
     void (*stop)(void* context, uint32_t channel);
 } HwDacPort;
+/* Under its pin's GPIO name ("gpio25"), the library takes the pin while a program uses it. */
+typedef struct HwDacChannel
+{
+    WmPart part;   /* hw_dac_channel */
+    const char* name;
+    uint32_t channel;
+    const HwDacInfo* info;
+} HwDacChannel;
+extern const WmPartKind hw_dac_port, hw_dac_channel;
 
-HwStatus hw_dac_port_set(const HwDacPort* port);
-/* HW_STATUS_BUSY when the name or number is taken, HW_STATUS_LIMIT_REACHED past HW_DAC_MAX. */
-HwStatus hw_dac_add_channel(const char* name, uint32_t channel, const HwDacInfo* info);
 /* The id of the task that owns a channel, 0 when it is free. */
 uint32_t hw_dac_get_owner(uint32_t channel);
 
@@ -563,14 +607,14 @@ uint32_t hw_dac_get_owner(uint32_t channel);
 
 typedef struct HwPwmPort
 {
+    WmPart part;   /* hw_pwm_port */
     void* context;
     HwStatus (*start)(void* context, uint32_t pin, uint32_t frequency_hz, uint32_t duty, uint32_t* out_frequency_hz);
     HwStatus (*set_duty)(void* context, uint32_t pin, uint32_t duty);
     HwStatus (*set_frequency)(void* context, uint32_t pin, uint32_t frequency_hz, uint32_t* out_frequency_hz);
     void (*stop)(void* context, uint32_t pin);
 } HwPwmPort;
-
-HwStatus hw_pwm_port_set(const HwPwmPort* port);
+extern const WmPartKind hw_pwm_port;
 
 /*
  * Serial ports, registered under the device profile's names ("uart1",
@@ -598,6 +642,7 @@ HwStatus hw_pwm_port_set(const HwPwmPort* port);
 
 typedef struct HwUartPort
 {
+    WmPart part;   /* hw_uart_port */
     void* context;
     HwStatus (*configure)(void* context, uint32_t uart, uint32_t baud, uint32_t format, uint32_t* out_baud);
     /* Takes up to size bytes into the port's own buffer; how many in *out_written. */
@@ -605,10 +650,15 @@ typedef struct HwUartPort
     /* The port stops receiving: the program closed the port. May be NULL. */
     void (*close)(void* context, uint32_t uart);
 } HwUartPort;
+typedef struct HwUart
+{
+    WmPart part;   /* hw_uart */
+    const char* name;
+    uint32_t number;
+    uint32_t max_baud;
+} HwUart;
+extern const WmPartKind hw_uart_port, hw_uart;
 
-HwStatus hw_uart_port_set(const HwUartPort* port);
-/* max_baud caps what programs ask for (0: no cap). HW_STATUS_BUSY or HW_STATUS_LIMIT_REACHED as above. */
-HwStatus hw_uart_add(const char* name, uint32_t uart, uint32_t max_baud);
 /* Received bytes; those that do not fit are dropped and counted. */
 void hw_uart_receive(uint32_t uart, const uint8_t* data, uint32_t size);
 /* A frame error, parity error or overrun in the port: counted. */
@@ -662,6 +712,7 @@ typedef struct HwCounterInfo
 
 typedef struct HwCounterPort
 {
+    WmPart part;   /* hw_counter_port */
     void* context;
     HwStatus (*start)(void* context, uint32_t unit, uint32_t mode, uint32_t filter_ns, uint32_t* out_filter_ns);
     HwStatus (*read)(void* context, uint32_t unit, int32_t* out_count);
@@ -670,10 +721,15 @@ typedef struct HwCounterPort
     HwStatus (*watch)(void* context, uint32_t unit, int32_t low, int32_t high);
     void (*stop)(void* context, uint32_t unit);
 } HwCounterPort;
+typedef struct HwCounter
+{
+    WmPart part;   /* hw_counter */
+    const char* name;
+    uint32_t unit;
+    const HwCounterInfo* info;
+} HwCounter;
+extern const WmPartKind hw_counter_port, hw_counter;
 
-HwStatus hw_counter_port_set(const HwCounterPort* port);
-/* HW_STATUS_BUSY when the name or number is taken, HW_STATUS_LIMIT_REACHED past HW_COUNTER_MAX. */
-HwStatus hw_counter_add(const char* name, uint32_t unit, const HwCounterInfo* info);
 /* The count left the window given to watch. Safe in an interrupt handler. */
 void hw_counter_event(uint32_t unit);
 /* The id of the task that owns a counter, 0 when it is free. */
@@ -707,6 +763,7 @@ uint32_t hw_counter_get_owner(uint32_t unit);
 
 typedef struct HwPulsePort
 {
+    WmPart part;   /* hw_pulse_port */
     void* context;
     /* The pin's direction and idle level; HW_STATUS_LIMIT_REACHED when no channel is free. */
     HwStatus (*configure)(void* context, uint32_t pin, uint32_t flags);
@@ -727,13 +784,32 @@ typedef struct HwPulsePort
     /* Nanoseconds of one tick of the hardware, for programs that want to know. */
     uint32_t resolution_ns;
 } HwPulsePort;
+extern const WmPartKind hw_pulse_port;
 
-HwStatus hw_pulse_port_set(const HwPulsePort* port);
 /*
  * The end of work a port started with HW_STATUS_PENDING: its result and,
  * for receive, how many items it wrote. Safe in an interrupt handler.
  */
 void hw_pulse_complete(uint32_t pin, HwStatus status, uint32_t count);
 
+/*
+ * The devices as parts (wm.h, decision 35 of the engine): a board lists its
+ * ports and what is on them, each port and each pin, bus, channel or device
+ * a constant structure whose first field is its kind; a port before what
+ * needs it. A port can be detached (its programs then get
+ * -WR_EUNSUPPORTED); what is on it stays. A name already taken fails the
+ * list (busy), as does one past the HW_*_MAX limits; a pin listed under a
+ * second name needs the same capabilities and options. wm_part_failed
+ * names the part.
+ *
+ *     static const HwGpioPort gpio = { &hw_gpio_port, NULL, configure, write, read };
+ *     static const HwPin led = { &hw_pin, "led", 2, HW_GPIO_CAN_OUTPUT, HW_GPIO_ACTIVE_LOW };
+ *     static const HwSpiBus spi0 = { &hw_spi_bus, "spi0", 0, 20000000 };
+ *     static const WmPart* const board[] = { &gpio.part, &led.part, &spi.part, &spi0.part };
+ */
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
