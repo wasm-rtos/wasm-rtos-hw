@@ -845,5 +845,5 @@ static int hw_pin_part_attach(const WmPart* part)
     return hw_part_result(hw_gpio_add_pin(p->name, p->pin, p->capabilities, p->options));
 }
 
-const WmPartKind hw_gpio_port = {"gpio port", hw_gpio_port_attach, hw_gpio_port_detach};
-const WmPartKind hw_pin = {"pin", hw_pin_part_attach, NULL};
+const WmPartKind hw_gpio_port = {"gpio port", hw_gpio_port_attach, hw_gpio_port_detach, 0};
+const WmPartKind hw_pin = {"pin", hw_pin_part_attach, NULL, 0};

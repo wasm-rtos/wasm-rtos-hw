@@ -651,4 +651,4 @@ static int hw_pulse_port_detach(const WmPart* part)
     return hw_part_result(hw_pulse_port_set(NULL));
 }
 
-const WmPartKind hw_pulse_port = {"pulse port", hw_pulse_port_attach, hw_pulse_port_detach};
+const WmPartKind hw_pulse_port = {"pulse port", hw_pulse_port_attach, hw_pulse_port_detach, 0};

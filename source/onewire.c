@@ -634,5 +634,5 @@ static int hw_onewire_bus_part_attach(const WmPart* part)
     return hw_part_result(hw_onewire_add_bus(p->name, p->bus));
 }
 
-const WmPartKind hw_onewire_port = {"1-wire port", hw_onewire_port_attach, hw_onewire_port_detach};
-const WmPartKind hw_onewire_bus = {"1-wire bus", hw_onewire_bus_part_attach, NULL};
+const WmPartKind hw_onewire_port = {"1-wire port", hw_onewire_port_attach, hw_onewire_port_detach, 0};
+const WmPartKind hw_onewire_bus = {"1-wire bus", hw_onewire_bus_part_attach, NULL, 0};

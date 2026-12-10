@@ -697,5 +697,5 @@ static int hw_counter_part_attach(const WmPart* part)
     return hw_part_result(hw_counter_add(p->name, p->unit, p->info));
 }
 
-const WmPartKind hw_counter_port = {"counter port", hw_counter_port_attach, hw_counter_port_detach};
-const WmPartKind hw_counter = {"counter", hw_counter_part_attach, NULL};
+const WmPartKind hw_counter_port = {"counter port", hw_counter_port_attach, hw_counter_port_detach, 0};
+const WmPartKind hw_counter = {"counter", hw_counter_part_attach, NULL, 0};

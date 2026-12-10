@@ -424,5 +424,5 @@ static int hw_spi_bus_part_attach(const WmPart* part)
     return hw_part_result(hw_spi_add_bus(p->name, p->bus, p->max_hz));
 }
 
-const WmPartKind hw_spi_port = {"spi port", hw_spi_port_attach, hw_spi_port_detach};
-const WmPartKind hw_spi_bus = {"spi bus", hw_spi_bus_part_attach, NULL};
+const WmPartKind hw_spi_port = {"spi port", hw_spi_port_attach, hw_spi_port_detach, 0};
+const WmPartKind hw_spi_bus = {"spi bus", hw_spi_bus_part_attach, NULL, 0};

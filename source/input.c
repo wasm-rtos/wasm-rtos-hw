@@ -726,4 +726,4 @@ static int hw_input_part_attach(const WmPart* part)
     return hw_part_result(hw_input_add(p->name, p->device, p->info));
 }
 
-const WmPartKind hw_input = {"input device", hw_input_part_attach, NULL};
+const WmPartKind hw_input = {"input device", hw_input_part_attach, NULL, 0};
