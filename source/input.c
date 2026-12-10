@@ -112,7 +112,7 @@ static void hw_input_push(HwInputDevice* device, uint8_t type, uint32_t code, in
 
 extern const HwDriver hw_input_driver;
 
-HwStatus hw_input_add(const char* name, uint32_t device, const HwInputInfo* info)
+int hw_input_add(const char* name, uint32_t device, const HwInputInfo* info)
 {
     size_t length = name != NULL ? strlen(name) : 0U;
     HwInputDevice* slot = NULL;
@@ -123,7 +123,7 @@ HwStatus hw_input_add(const char* name, uint32_t device, const HwInputInfo* info
         info->kind > HW_INPUT_KEYBOARD || (info->kind == HW_INPUT_TOUCH && (info->width == 0U || info->height == 0U)) ||
         (info->repeat_delay_ms != 0U && info->repeat_interval_ms == 0U))
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     for (index = 0U; index < HW_INPUT_MAX; ++index)
     {
@@ -131,7 +131,7 @@ HwStatus hw_input_add(const char* name, uint32_t device, const HwInputInfo* info
         if (entry != NULL && (entry->device == device ||
                               (entry->name_length == length && memcmp(entry->name, name, length) == 0)))
         {
-            return HW_STATUS_BUSY;
+            return -WM_EINUSE;
         }
         if (entry == NULL && free_index == HW_INPUT_MAX)
         {
@@ -140,12 +140,12 @@ HwStatus hw_input_add(const char* name, uint32_t device, const HwInputInfo* info
     }
     if (free_index == HW_INPUT_MAX)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
     slot = (HwInputDevice*)calloc(1U, sizeof(HwInputDevice));
     if (slot == NULL)
     {
-        return HW_STATUS_OUT_OF_MEMORY;
+        return -WM_ENOMEM;
     }
     g_input.devices[free_index] = slot;
     slot->device = device;
@@ -153,14 +153,14 @@ HwStatus hw_input_add(const char* name, uint32_t device, const HwInputInfo* info
     slot->name_length = (uint8_t)length;
     slot->info = *info;
     /* A platform with these devices gives programs the input interface. */
-    if (hw_driver_add(&hw_input_driver) != HW_STATUS_OK)
+    if (hw_driver_add(&hw_input_driver) != 0)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
-    return HW_STATUS_OK;
+    return 0;
 }
 
-HwStatus hw_input_key(uint32_t number, uint32_t code, uint8_t down)
+int hw_input_key(uint32_t number, uint32_t code, uint8_t down)
 {
     HwInputDevice* device = hw_input_by_number(number);
     HwInputHeld* held = NULL;
@@ -169,11 +169,11 @@ HwStatus hw_input_key(uint32_t number, uint32_t code, uint8_t down)
 
     if (device == NULL || device->info.kind == HW_INPUT_TOUCH || code > 0xFFFFU || down > 1U)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if (device->owner == 0U)
     {
-        return HW_STATUS_OK;
+        return 0;
     }
     for (index = 0U; index < HW_INPUT_MAX_HELD; ++index)
     {
@@ -194,12 +194,12 @@ HwStatus hw_input_key(uint32_t number, uint32_t code, uint8_t down)
             held->used = 0U;
         }
         hw_input_push(device, HW_INPUT_EVENT_KEY, code, HW_INPUT_KEY_RELEASED, 0U, 0U);
-        return HW_STATUS_OK;
+        return 0;
     }
     if (held != NULL)
     {
         /* Already down: the platform's own repeat; the library makes repeats itself. */
-        return HW_STATUS_OK;
+        return 0;
     }
     hw_input_push(device, HW_INPUT_EVENT_KEY, code, HW_INPUT_KEY_PRESSED, 0U, 0U);
     /* Past HW_INPUT_MAX_HELD keys at once, the extra ones get no long press or repeat. */
@@ -211,21 +211,21 @@ HwStatus hw_input_key(uint32_t number, uint32_t code, uint8_t down)
         free_slot->long_at = device->info.long_press_ms != 0U ? now + device->info.long_press_ms : 0U;
         free_slot->repeat_at = device->info.repeat_delay_ms != 0U ? now + device->info.repeat_delay_ms : 0U;
     }
-    return HW_STATUS_OK;
+    return 0;
 }
 
-HwStatus hw_input_rotate(uint32_t number, uint32_t code, int32_t steps)
+int hw_input_rotate(uint32_t number, uint32_t code, int32_t steps)
 {
     HwInputDevice* device = hw_input_by_number(number);
     HwInputEvent* last = NULL;
 
     if (device == NULL || device->info.kind != HW_INPUT_ROTARY || code > 0xFFFFU)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if (device->owner == 0U || steps == 0)
     {
-        return HW_STATUS_OK;
+        return 0;
     }
     /* Turns the program has not read yet add up, so a fast spin never fills the queue. */
     last = hw_input_last(device);
@@ -234,13 +234,13 @@ HwStatus hw_input_rotate(uint32_t number, uint32_t code, int32_t steps)
     {
         last->value += steps;
         last->time_ms = (uint32_t)hw_host_time_ms64();
-        return HW_STATUS_OK;
+        return 0;
     }
     hw_input_push(device, HW_INPUT_EVENT_ROTATE, code, steps, 0U, 0U);
-    return HW_STATUS_OK;
+    return 0;
 }
 
-HwStatus hw_input_touch(uint32_t number, uint32_t contact, uint32_t phase, uint32_t x, uint32_t y)
+int hw_input_touch(uint32_t number, uint32_t contact, uint32_t phase, uint32_t x, uint32_t y)
 {
     HwInputDevice* device = hw_input_by_number(number);
     HwInputEvent* last = NULL;
@@ -248,11 +248,11 @@ HwStatus hw_input_touch(uint32_t number, uint32_t contact, uint32_t phase, uint3
     if (device == NULL || device->info.kind != HW_INPUT_TOUCH || contact > 0xFFFFU ||
         phase > HW_INPUT_TOUCH_MOVE || x >= device->info.width || y >= device->info.height)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if (device->owner == 0U)
     {
-        return HW_STATUS_OK;
+        return 0;
     }
     /* Only the latest position of an unread move matters. */
     last = hw_input_last(device);
@@ -262,26 +262,26 @@ HwStatus hw_input_touch(uint32_t number, uint32_t contact, uint32_t phase, uint3
         last->x = (uint16_t)x;
         last->y = (uint16_t)y;
         last->time_ms = (uint32_t)hw_host_time_ms64();
-        return HW_STATUS_OK;
+        return 0;
     }
     hw_input_push(device, HW_INPUT_EVENT_TOUCH, contact, (int32_t)phase, x, y);
-    return HW_STATUS_OK;
+    return 0;
 }
 
-HwStatus hw_input_text(uint32_t number, uint32_t code_point)
+int hw_input_text(uint32_t number, uint32_t code_point)
 {
     HwInputDevice* device = hw_input_by_number(number);
 
     if (device == NULL || device->info.kind != HW_INPUT_KEYBOARD || code_point > 0x10FFFFU ||
         (code_point >= 0xD800U && code_point <= 0xDFFFU))
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if (device->owner != 0U)
     {
         hw_input_push(device, HW_INPUT_EVENT_TEXT, 0U, (int32_t)code_point, 0U, 0U);
     }
-    return HW_STATUS_OK;
+    return 0;
 }
 
 uint32_t hw_input_get_owner(uint32_t number)
@@ -290,7 +290,7 @@ uint32_t hw_input_get_owner(uint32_t number)
     return device != NULL ? device->owner : 0U;
 }
 
-HwStatus hw_input_open(const char* name, uint32_t length, uint32_t* out_id)
+int hw_input_open(const char* name, uint32_t length, uint32_t* out_id)
 {
     uint8_t any = 0U;
     uint32_t index = 0U;
@@ -303,21 +303,21 @@ HwStatus hw_input_open(const char* name, uint32_t length, uint32_t* out_id)
         {
             if (device->owner != 0U)
             {
-                return HW_STATUS_BUSY;
+                return -WM_EINUSE;
             }
             device->queue = (HwInputEvent*)calloc(HW_INPUT_QUEUE, sizeof(HwInputEvent));
             if (device->queue == NULL)
             {
-                return HW_STATUS_OUT_OF_MEMORY;
+                return -WM_ENOMEM;
             }
             hw_input_clear(device);
             device->owner = hw_host_task_id();
             *out_id = index + 1U;
-            return HW_STATUS_OK;
+            return 0;
         }
     }
     /* A device without any input is told so, like one without a display. */
-    return any ? HW_STATUS_FILE_NOT_FOUND : HW_STATUS_UNSUPPORTED;
+    return any ? -WM_ENOTFOUND : -WM_EUNSUPPORTED;
 }
 
 void hw_input_close(uint32_t id)
@@ -333,21 +333,21 @@ void hw_input_close(uint32_t id)
     }
 }
 
-HwStatus hw_input_get(uint32_t id, uint32_t property, uint32_t* out_value)
+int hw_input_get(uint32_t id, uint32_t property, uint32_t* out_value)
 {
     HwInputDevice* device = hw_input_slot(id);
 
     if (device == NULL || device->owner == 0U)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     switch (property)
     {
-        case HW_INPUT_PROP_KIND: *out_value = device->info.kind; return HW_STATUS_OK;
-        case HW_INPUT_PROP_WIDTH: *out_value = device->info.width; return HW_STATUS_OK;
-        case HW_INPUT_PROP_HEIGHT: *out_value = device->info.height; return HW_STATUS_OK;
-        case HW_INPUT_PROP_STEPS_PER_TURN: *out_value = device->info.steps_per_turn; return HW_STATUS_OK;
-        default: return HW_STATUS_UNSUPPORTED;
+        case HW_INPUT_PROP_KIND: *out_value = device->info.kind; return 0;
+        case HW_INPUT_PROP_WIDTH: *out_value = device->info.width; return 0;
+        case HW_INPUT_PROP_HEIGHT: *out_value = device->info.height; return 0;
+        case HW_INPUT_PROP_STEPS_PER_TURN: *out_value = device->info.steps_per_turn; return 0;
+        default: return -WM_EUNSUPPORTED;
     }
 }
 
@@ -567,14 +567,14 @@ static void hw_input_restore(HwSystemStream* stream)
         }
         if (hw_host_system_ok(stream) && device != NULL && (device->owner != 0U || owner == 0U))
         {
-            hw_host_system_fail(stream, HW_STATUS_INVALID_ARGUMENT);
+            hw_host_system_fail(stream, -WM_EINVAL);
         }
         if (hw_host_system_ok(stream) && device != NULL)
         {
             device->queue = (HwInputEvent*)calloc(HW_INPUT_QUEUE, sizeof(HwInputEvent));
             if (device->queue == NULL)
             {
-                hw_host_system_fail(stream, HW_STATUS_OUT_OF_MEMORY);
+                hw_host_system_fail(stream, -WM_ENOMEM);
             }
             else
             {
@@ -600,7 +600,7 @@ static void hw_input_restore(HwSystemStream* stream)
         }
         if (hw_host_system_ok(stream))
         {
-            hw_host_system_device(stream, &hw_input_driver, old_id, device != NULL ? id : 0U, NULL);
+            hw_host_system_device(stream, &hw_input_driver, old_id, device != NULL ? id : 0U, 0U);
         }
     }
 }
@@ -620,7 +620,7 @@ static HW_HOST_FUNCTION(hw_input_call_open)
     char name_storage[HW_ABI_NAME_MAX];
     uint32_t id = 0U;
     int32_t handle = 0;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     HW_ABI_UNUSED();
 
     handle = hw_abi_read_name(name_address, name_length, name_storage, &name);
@@ -633,9 +633,9 @@ static HW_HOST_FUNCTION(hw_input_call_open)
         HW_HOST_RETURN(-WR_EINVAL);
     }
     status = hw_input_open(name, name_length, &id);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
-        HW_HOST_RETURN(status == HW_STATUS_BUSY ? -WR_EINUSE : hw_abi_error(status));
+        HW_HOST_RETURN(status == -WM_EINUSE ? -WR_EINUSE : hw_abi_error(status));
     }
     handle = hw_driver_handle_new(&hw_input_driver, id);
     if (handle < 0)
@@ -653,7 +653,7 @@ static HW_HOST_FUNCTION(hw_input_call_get)
     uint32_t id = 0U;
     int found = hw_driver_handle_get(&hw_input_driver, handle, &id);
     uint32_t value = 0U;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     HW_ABI_UNUSED();
 
     if (!found)
@@ -661,7 +661,7 @@ static HW_HOST_FUNCTION(hw_input_call_get)
         HW_HOST_RETURN(-WR_EBADH);
     }
     status = hw_input_get(id, property, &value);
-    HW_HOST_RETURN(status == HW_STATUS_OK ? (int32_t)(value & 0x7FFFFFFFU) : hw_abi_error(status));
+    HW_HOST_RETURN(status == 0 ? (int32_t)(value & 0x7FFFFFFFU) : hw_abi_error(status));
 }
 
 static HW_HOST_FUNCTION(hw_input_call_read)
@@ -674,7 +674,7 @@ static HW_HOST_FUNCTION(hw_input_call_read)
     int found = hw_driver_handle_get(&hw_input_driver, handle, &id);
     HwGuestBuffer events;
     uint32_t count = 0U;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     HW_ABI_UNUSED();
 
     if (!found)
@@ -686,7 +686,7 @@ static HW_HOST_FUNCTION(hw_input_call_read)
         HW_HOST_RETURN(-WR_EFAULT);
     }
     status = hw_host_buffer_open(&events, events_address, max_events * HW_INPUT_EVENT_SIZE, HW_GUEST_OUT);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         HW_HOST_RETURN(HW_GUEST_BUFFER_ERROR(status));
     }
@@ -720,7 +720,7 @@ const HwDriver hw_input_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static WmResult hw_input_part_attach(const WmPart* part)
+static int hw_input_part_attach(const WmPart* part)
 {
     const HwInput* p = (const HwInput*)part;
     return hw_part_result(hw_input_add(p->name, p->device, p->info));

@@ -41,7 +41,7 @@ every call, so `write` only ever gets a whole rectangle inside the display
 in a format it accepts; the pixels are the program's buffer (or the library's
 copy of it, when the program's memory is paged) and are valid during the
 call. `fill` and `flush` are optional: without `fill`, or
-when it returns `HW_STATUS_UNSUPPORTED` for a display or format, the library
+when it returns `-WM_EUNSUPPORTED` for a display or format, the library
 writes rows, and `flush` is for displays that buffer (e-paper, a frame
 sent whole).
 
@@ -96,11 +96,11 @@ static const HwPin lcd_cs = { &hw_pin, "lcd-cs", 5, HW_GPIO_CAN_OUTPUT, 0 };
 static const HwBusTracer tracer = { &hw_bus_tracer, log_transaction, NULL };
 ```
 
-An I2C port returns `HW_STATUS_NACK`, `HW_STATUS_BUS_ERROR` or
-`HW_STATUS_TIMEOUT` as the bus reports them; programs get `-WR_ENACK`,
+An I2C port returns `-WM_ENACK`, `-WM_EBUS` or
+`-WM_ETIMEOUT` as the bus reports them; programs get `-WR_ENACK`,
 `-WR_EBUS` and `-WR_ETIMEOUT`.
 
-A port with DMA starts the transfer and returns `HW_STATUS_PENDING`; only the
+A port with DMA starts the transfer and returns `-WM_EINPROGRESS`; only the
 calling program waits, the others run. The interrupt at the end of the
 transfer calls `hw_bus_complete(kind, bus, status)`, which only records it;
 the next scheduling decision raises chip select, traces the transaction and wakes
@@ -110,14 +110,14 @@ calls the port's `finish`, which returns once the transfer is over and
 reported.
 
 ```c
-static HwStatus lcd_spi_transaction(void* context, uint32_t bus, uint32_t mode, uint32_t hz,
+static int      lcd_spi_transaction(void* context, uint32_t bus, uint32_t mode, uint32_t hz,
                                     const HwSpiOp* ops, uint32_t count)
 {
     start_dma(bus, mode, hz, ops, count);    /* the ops and buffers stay valid until the end */
-    return HW_STATUS_PENDING;
+    return -WM_EINPROGRESS;
 }
 
-void IRAM_ATTR spi_dma_done_isr(void) { hw_bus_complete(HW_BUS_SPI, 2, HW_STATUS_OK); }
+void IRAM_ATTR spi_dma_done_isr(void) { hw_bus_complete(HW_BUS_SPI, 2, 0); }
 static void lcd_spi_finish(void* context, uint32_t bus) { wait_for_dma_done(bus); }
 ```
 
@@ -154,7 +154,7 @@ RP2040's PIO, a timer with DMA. Items are a level bit and nanoseconds; the
 port rounds to its tick (`resolution_ns`). `send_bits` encodes bytes bit by
 bit on the fly, as an RMT bytes encoder does, so 300 addressable LEDs take
 900 bytes, not 28 KB of items. Like background bus transfers, the port may
-return `HW_STATUS_PENDING` and report the end with `hw_pulse_complete`
+return `-WM_EINPROGRESS` and report the end with `hw_pulse_complete`
 (interrupt-safe); `finish` must end the work at once, and `receive` times
 its own timeout.
 
@@ -174,8 +174,8 @@ program's device the library puts the reset and match ROM in front. Searches
 run in the library with the port's `triplet` (one search step: two reads and
 the write chosen, as a DS2482 does it in hardware), or with single time
 slots when the port has none. A port that cannot drive the line high
-returns `HW_STATUS_UNSUPPORTED` for power ops; no presence pulse is
-`HW_STATUS_NACK`.
+returns `-WM_EUNSUPPORTED` for power ops; no presence pulse is
+`-WM_ENACK`.
 
 ```c
 static const HwOneWirePort onewire = { &hw_onewire_port, NULL, board_onewire_transaction, board_onewire_triplet, NULL };

@@ -6,83 +6,95 @@
 #include "../include/hw_driver.h"
 #include "hw_isr.h"
 
+/* The code each of the devices' reasons fails with, from its line in hw_reasons.def. */
+enum
+{
+#define WM_REASON(name, code, text) HW_CODE_OF_##name = WM_##code,
+#include "../include/hw_reasons.def"
+#undef WM_REASON
+};
+/* Fails with a reason of hw_reasons.def: wm_fail with its code, -code returned. */
+#define HW_FAIL(name) wm_fail(HW_CODE_OF_##name, HW_REASON_##name)
+/* A driver cannot save now, for a reason of hw_reasons.def. */
+#define HW_REFUSE(stream, name) hw_host_system_refuse((stream), HW_CODE_OF_##name, HW_REASON_##name)
+
 /* ---- What the parts attach (hw.h: HwGpioPort, HwPin, ...; a board lists parts) -------------------------- */
 
 /* NULL removes the port; programs then get -WR_EUNSUPPORTED. */
-HwStatus hw_gpio_port_set(const HwGpioPort* port);
+int hw_gpio_port_set(const HwGpioPort* port);
 
 /*
  * Make a pin available to programs under name. Registering another name for
- * the same pin needs the same capabilities and options. HW_STATUS_BUSY when
- * the name is taken, HW_STATUS_LIMIT_REACHED past HW_GPIO_MAX_PINS or
+ * the same pin needs the same capabilities and options. -WM_EINUSE when
+ * the name is taken, -WM_ELIMIT past HW_GPIO_MAX_PINS or
  * HW_GPIO_MAX_NAMES.
  */
-HwStatus hw_gpio_add_pin(const char* name, uint32_t pin, uint32_t capabilities, uint32_t options);
+int hw_gpio_add_pin(const char* name, uint32_t pin, uint32_t capabilities, uint32_t options);
 
 /* NULL removes the port; programs then get -WR_EUNSUPPORTED. */
-HwStatus hw_display_port_set(const HwDisplayPort* port);
+int hw_display_port_set(const HwDisplayPort* port);
 
 /*
  * Make display number display available to programs under name.
- * HW_STATUS_BUSY when the name or number is taken, HW_STATUS_LIMIT_REACHED
+ * -WM_EINUSE when the name or number is taken, -WM_ELIMIT
  * past HW_DISPLAY_MAX.
  */
-HwStatus hw_display_add(const char* name, uint32_t display, const HwDisplayInfo* info);
+int hw_display_add(const char* name, uint32_t display, const HwDisplayInfo* info);
 
-/* HW_STATUS_BUSY when the name or number is taken, HW_STATUS_LIMIT_REACHED past HW_INPUT_MAX. */
-HwStatus hw_input_add(const char* name, uint32_t device, const HwInputInfo* info);
+/* -WM_EINUSE when the name or number is taken, -WM_ELIMIT past HW_INPUT_MAX. */
+int hw_input_add(const char* name, uint32_t device, const HwInputInfo* info);
 
 /* NULL removes the port; programs then get -WR_EUNSUPPORTED. */
-HwStatus hw_i2c_port_set(const HwI2cPort* port);
+int hw_i2c_port_set(const HwI2cPort* port);
 
-/* HW_STATUS_BUSY when the name or number is taken, HW_STATUS_LIMIT_REACHED past HW_I2C_MAX_BUSES. */
-HwStatus hw_i2c_add_bus(const char* name, uint32_t bus, uint32_t frequency_hz);
+/* -WM_EINUSE when the name or number is taken, -WM_ELIMIT past HW_I2C_MAX_BUSES. */
+int hw_i2c_add_bus(const char* name, uint32_t bus, uint32_t frequency_hz);
 
-HwStatus hw_spi_port_set(const HwSpiPort* port);
+int hw_spi_port_set(const HwSpiPort* port);
 
 /* max_hz caps what programs ask for. */
-HwStatus hw_spi_add_bus(const char* name, uint32_t bus, uint32_t max_hz);
+int hw_spi_add_bus(const char* name, uint32_t bus, uint32_t max_hz);
 
-HwStatus hw_onewire_port_set(const HwOneWirePort* port);
+int hw_onewire_port_set(const HwOneWirePort* port);
 
 /*
  * A bus on a pin is best registered under the pin's name ("gpio4"), which
  * is what Arduino's OneWire(4) opens.
  */
-HwStatus hw_onewire_add_bus(const char* name, uint32_t bus);
+int hw_onewire_add_bus(const char* name, uint32_t bus);
 
-HwStatus hw_adc_port_set(const HwAdcPort* port);
+int hw_adc_port_set(const HwAdcPort* port);
 
-/* HW_STATUS_BUSY when the name or number is taken, HW_STATUS_LIMIT_REACHED past HW_ADC_MAX. */
-HwStatus hw_adc_add_channel(const char* name, uint32_t channel, const HwAdcInfo* info);
+/* -WM_EINUSE when the name or number is taken, -WM_ELIMIT past HW_ADC_MAX. */
+int hw_adc_add_channel(const char* name, uint32_t channel, const HwAdcInfo* info);
 
-HwStatus hw_dac_port_set(const HwDacPort* port);
+int hw_dac_port_set(const HwDacPort* port);
 
-/* HW_STATUS_BUSY when the name or number is taken, HW_STATUS_LIMIT_REACHED past HW_DAC_MAX. */
-HwStatus hw_dac_add_channel(const char* name, uint32_t channel, const HwDacInfo* info);
+/* -WM_EINUSE when the name or number is taken, -WM_ELIMIT past HW_DAC_MAX. */
+int hw_dac_add_channel(const char* name, uint32_t channel, const HwDacInfo* info);
 
-HwStatus hw_pwm_port_set(const HwPwmPort* port);
+int hw_pwm_port_set(const HwPwmPort* port);
 
-HwStatus hw_uart_port_set(const HwUartPort* port);
+int hw_uart_port_set(const HwUartPort* port);
 
-/* max_baud caps what programs ask for (0: no cap). HW_STATUS_BUSY or HW_STATUS_LIMIT_REACHED as above. */
-HwStatus hw_uart_add(const char* name, uint32_t uart, uint32_t max_baud);
+/* max_baud caps what programs ask for (0: no cap). -WM_EINUSE or -WM_ELIMIT as above. */
+int hw_uart_add(const char* name, uint32_t uart, uint32_t max_baud);
 
-HwStatus hw_counter_port_set(const HwCounterPort* port);
+int hw_counter_port_set(const HwCounterPort* port);
 
-/* HW_STATUS_BUSY when the name or number is taken, HW_STATUS_LIMIT_REACHED past HW_COUNTER_MAX. */
-HwStatus hw_counter_add(const char* name, uint32_t unit, const HwCounterInfo* info);
+/* -WM_EINUSE when the name or number is taken, -WM_ELIMIT past HW_COUNTER_MAX. */
+int hw_counter_add(const char* name, uint32_t unit, const HwCounterInfo* info);
 
-HwStatus hw_pulse_port_set(const HwPulsePort* port);
+int hw_pulse_port_set(const HwPulsePort* port);
 
-/* Add a driver; adding it again does nothing. HW_STATUS_LIMIT_REACHED past HW_MAX_DRIVERS. */
-HwStatus hw_driver_add(const HwDriver* driver);
+/* Add a driver; adding it again does nothing. -WM_ELIMIT past HW_MAX_DRIVERS. */
+int hw_driver_add(const HwDriver* driver);
 
 /* Every finished bus transaction to function; NULL stops tracing (bus.c, the kind hw_bus_tracer). */
 void hw_bus_trace_set(HwBusTraceFunction function, void* context);
 
 /* A setup call's status as a part's result (hw_driver.c). */
-WmResult hw_part_result(HwStatus status);
+int hw_part_result(int status);
 
 /* ---- GPIO for programs (gpio.c) -------------------------------------------- */
 
@@ -90,39 +102,39 @@ WmResult hw_part_result(HwStatus status);
  * Pins are named by id (1-based). Flags are the guest's: HW_GPIO_OUTPUT,
  * PULL_UP, PULL_DOWN, OPEN_DRAIN, HW_GPIO_GUEST_ACTIVE_LOW and INIT_HIGH as
  * a logical level. Levels and edges are logical (after inversion).
- * hw_gpio_open: HW_STATUS_FILE_NOT_FOUND for an unknown name, HW_STATUS_BUSY
+ * hw_gpio_open: -WM_ENOTFOUND for an unknown name, -WM_EINUSE
  * when another program owns the pin.
  */
 #define HW_GPIO_GUEST_ACTIVE_LOW 0x10U
 #define HW_GPIO_GUEST_RISING     0x01U
 #define HW_GPIO_GUEST_FALLING    0x02U
 
-HwStatus hw_gpio_open(const char* name, uint32_t length, uint32_t flags, uint32_t* out_id);
+int hw_gpio_open(const char* name, uint32_t length, uint32_t flags, uint32_t* out_id);
 void hw_gpio_close(uint32_t id);
-HwStatus hw_gpio_set(uint32_t id, uint32_t level);
-HwStatus hw_gpio_get(uint32_t id, uint32_t* out_level);
-HwStatus hw_gpio_set_mode(uint32_t id, uint32_t flags);
-HwStatus hw_gpio_watch(uint32_t id, uint32_t edges);
+int hw_gpio_set(uint32_t id, uint32_t level);
+int hw_gpio_get(uint32_t id, uint32_t* out_level);
+int hw_gpio_set_mode(uint32_t id, uint32_t flags);
+int hw_gpio_watch(uint32_t id, uint32_t edges);
 /* Edges since the last call; resets the count. */
 uint32_t hw_gpio_take_events(uint32_t id);
 uint8_t hw_gpio_ready(uint32_t id);
 /*
  * A pin for a device that drives it itself (pulse trains): it must have
- * capability (else HW_STATUS_UNSUPPORTED) and opens with the guest flags.
+ * capability (else -WM_EUNSUPPORTED) and opens with the guest flags.
  */
-HwStatus hw_gpio_open_capable(const char* name, uint32_t length, uint32_t capability, uint32_t flags,
+int hw_gpio_open_capable(const char* name, uint32_t length, uint32_t capability, uint32_t flags,
                               uint32_t* out_id);
 /* An output whose levels are the pin's own, whatever the board inverts; it starts high (chip selects). */
-HwStatus hw_gpio_open_physical(const char* name, uint32_t length, uint32_t* out_id);
+int hw_gpio_open_physical(const char* name, uint32_t length, uint32_t* out_id);
 /* The platform's pin number behind a GPIO id. */
 uint32_t hw_gpio_pin_number(uint32_t id);
 /*
  * A pin for a PWM output: it must have HW_GPIO_CAN_PWM (else
- * HW_STATUS_UNSUPPORTED); it is owned like any opened pin and starts as a
+ * -WM_EUNSUPPORTED); it is owned like any opened pin and starts as a
  * low output. *out_inverted says whether the program's levels are the
  * pin's inverted (board and program inversion together).
  */
-HwStatus hw_gpio_open_pwm(const char* name, uint32_t length, uint8_t active_low, uint32_t* out_id,
+int hw_gpio_open_pwm(const char* name, uint32_t length, uint8_t active_low, uint32_t* out_id,
                           uint8_t* out_inverted);
 /* Deliver edges reported by hw_gpio_edge; wakes waiting programs. */
 void hw_gpio_poll(void);
@@ -130,7 +142,7 @@ void hw_gpio_shutdown(void);
 
 /* ---- Displays for programs (display.c) ------------------------------------ */
 
-/* What display-get reports; unknown properties are HW_STATUS_UNSUPPORTED. */
+/* What display-get reports; unknown properties are -WM_EUNSUPPORTED. */
 #define HW_DISPLAY_PROP_WIDTH      1U
 #define HW_DISPLAY_PROP_HEIGHT     2U
 #define HW_DISPLAY_PROP_SHAPE      3U
@@ -140,21 +152,21 @@ void hw_gpio_shutdown(void);
 #define HW_DISPLAY_PROP_BRIGHTNESS 7U
 
 /*
- * Displays are named by id (1-based). hw_display_open: HW_STATUS_FILE_NOT_FOUND
- * for an unknown name, HW_STATUS_BUSY when another program owns it.
+ * Displays are named by id (1-based). hw_display_open: -WM_ENOTFOUND
+ * for an unknown name, -WM_EINUSE when another program owns it.
  * Rectangles must lie inside the display and data must hold exactly the
- * rectangle (HW_STATUS_INVALID_ARGUMENT); a format the display does not
- * accept is HW_STATUS_UNSUPPORTED.
+ * rectangle (-WM_EINVAL); a format the display does not
+ * accept is -WM_EUNSUPPORTED.
  */
-HwStatus hw_display_open(const char* name, uint32_t length, uint32_t* out_id);
+int hw_display_open(const char* name, uint32_t length, uint32_t* out_id);
 void hw_display_close(uint32_t id);
-HwStatus hw_display_get(uint32_t id, uint32_t property, uint32_t* out_value);
-HwStatus hw_display_write(uint32_t id, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+int hw_display_get(uint32_t id, uint32_t property, uint32_t* out_value);
+int hw_display_write(uint32_t id, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
                           uint32_t format, const void* pixels, uint32_t size);
-HwStatus hw_display_fill(uint32_t id, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+int hw_display_fill(uint32_t id, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
                          uint32_t format, uint32_t color);
-HwStatus hw_display_flush(uint32_t id);
-HwStatus hw_display_set_brightness(uint32_t id, uint32_t level);
+int hw_display_flush(uint32_t id);
+int hw_display_set_brightness(uint32_t id, uint32_t level);
 void hw_display_shutdown(void);
 
 /* ---- Input devices for programs (input.c) --------------------------------- */
@@ -178,9 +190,9 @@ void hw_display_shutdown(void);
 #define HW_INPUT_KEY_LONG_PRESS 3
 
 /* Devices are named by id (1-based), like displays. */
-HwStatus hw_input_open(const char* name, uint32_t length, uint32_t* out_id);
+int hw_input_open(const char* name, uint32_t length, uint32_t* out_id);
 void hw_input_close(uint32_t id);
-HwStatus hw_input_get(uint32_t id, uint32_t property, uint32_t* out_value);
+int hw_input_get(uint32_t id, uint32_t property, uint32_t* out_value);
 /* Move up to max_events events into out (HW_INPUT_EVENT_SIZE bytes each); returns how many. */
 uint32_t hw_input_read(uint32_t id, uint8_t* out, uint32_t max_events);
 uint8_t hw_input_ready(uint32_t id);
@@ -218,7 +230,7 @@ typedef struct HwBus
     void* ops;
     /* Its end, recorded by the port (an interrupt handler too) and taken by the library. */
     HwIsrFlag done;
-    volatile HwStatus result;
+    volatile int result;
     /* Copies of the program's buffers the port works on, written back when the transfer ends. */
     HwGuestKept* kept;
 } HwBus;
@@ -256,22 +268,22 @@ struct HwBusKind
     uint8_t* devices;
     const HwDriver* driver;
     /* The port: a transaction on bus->ops, and its end made now (a port without finish has none). */
-    HwStatus (*run)(HwBus* bus);
+    int (*run)(HwBus* bus);
     void (*finish)(HwBus* bus);
     /* A program's transaction: one op record into an op (< 0: the ABI error), the ops run. */
     int32_t (*read_op)(const uint8_t* record, HwBusBuffers* buffers, void* op);
-    HwStatus (*transaction)(uint32_t id, const void* ops, uint32_t count);
+    int (*transaction)(uint32_t id, const void* ops, uint32_t count);
 #if HW_HAS_SYSTEM
     /* A device's own fields in a saved system; restore reads them and says whether the device is back. */
     void (*save_device)(HwSystemStream* stream, const HwBusDevice* device);
-    uint8_t (*restore_device)(HwSystemStream* stream, HwBusDevice* device, const HwBus* bus, const char** gone);
+    uint8_t (*restore_device)(HwSystemStream* stream, HwBusDevice* device, const HwBus* bus, uint32_t* gone);
 #endif
 };
 
-HwStatus hw_bus_add(const HwBusKind* kind, const char* name, uint32_t bus, uint32_t frequency_hz);
-HwStatus hw_bus_find(const HwBusKind* kind, const char* name, uint32_t length, HwBus** out_bus);
+int hw_bus_add(const HwBusKind* kind, const char* name, uint32_t bus, uint32_t frequency_hz);
+int hw_bus_find(const HwBusKind* kind, const char* name, uint32_t length, HwBus** out_bus);
 HwBusDevice* hw_bus_device(const HwBusKind* kind, uint32_t id);
-HwStatus hw_bus_start(HwBus* bus, uint32_t device, uint32_t frequency_hz, uint32_t mode, uint32_t cs,
+int hw_bus_start(HwBus* bus, uint32_t device, uint32_t frequency_hz, uint32_t mode, uint32_t cs,
                       const void* ops, uint32_t count, uint8_t wait);
 void hw_bus_finish(HwBus* bus);
 void hw_bus_poll(const HwBusKind* kind);
@@ -279,8 +291,8 @@ void hw_bus_finish_task(const HwBusKind* kind, uint32_t task_id);
 void hw_bus_shutdown(const HwBusKind* kind);
 int32_t hw_bus_guest_data(HwBusBuffers* buffers, uint32_t address, uint32_t length, uint8_t access,
                           uint8_t** out_data);
-int32_t hw_bus_handle(const HwBusKind* kind, HwStatus status, uint32_t id);
-WmResult hw_bus_call_transaction(const HwBusKind* kind, int32_t handle, uint32_t ops_address, uint32_t count,
+int32_t hw_bus_handle(const HwBusKind* kind, int status, uint32_t id);
+int hw_bus_call_transaction(const HwBusKind* kind, int32_t handle, uint32_t ops_address, uint32_t count,
                                  int32_t* raw_return);
 #if HW_HAS_SYSTEM
 void hw_bus_save(HwSystemStream* stream, const HwBusKind* kind);
@@ -290,13 +302,13 @@ void hw_bus_restore(HwSystemStream* stream, const HwBusKind* kind);
 /* ---- I2C for programs (i2c.c) ---------------------------------------------- */
 
 /*
- * Devices are named by id (1-based). hw_i2c_open: HW_STATUS_FILE_NOT_FOUND
- * for an unknown bus, HW_STATUS_BUSY when another program has the address
- * open, HW_STATUS_UNSUPPORTED without a port or buses.
+ * Devices are named by id (1-based). hw_i2c_open: -WM_ENOTFOUND
+ * for an unknown bus, -WM_EINUSE when another program has the address
+ * open, -WM_EUNSUPPORTED without a port or buses.
  */
-HwStatus hw_i2c_open(const char* bus_name, uint32_t length, uint32_t address, uint32_t* out_id);
+int hw_i2c_open(const char* bus_name, uint32_t length, uint32_t address, uint32_t* out_id);
 void hw_i2c_close(uint32_t id);
-HwStatus hw_i2c_transaction(uint32_t id, const HwI2cOp* ops, uint32_t count);
+int hw_i2c_transaction(uint32_t id, const HwI2cOp* ops, uint32_t count);
 void hw_i2c_shutdown(void);
 
 /* ---- SPI for programs (spi.c) ---------------------------------------------- */
@@ -304,12 +316,12 @@ void hw_i2c_shutdown(void);
 /*
  * A cs of length 0 takes the whole bus: the program drives chip select
  * itself. Otherwise the library claims the cs pin and drives it around every
- * transaction, and the bus is shared. HW_STATUS_BUSY when that conflicts.
+ * transaction, and the bus is shared. -WM_EINUSE when that conflicts.
  */
-HwStatus hw_spi_open(const char* bus_name, uint32_t bus_length, const char* cs, uint32_t cs_length,
+int hw_spi_open(const char* bus_name, uint32_t bus_length, const char* cs, uint32_t cs_length,
                      uint32_t mode, uint32_t frequency_hz, uint32_t* out_id);
 void hw_spi_close(uint32_t id);
-HwStatus hw_spi_transaction(uint32_t id, const HwSpiOp* ops, uint32_t count);
+int hw_spi_transaction(uint32_t id, const HwSpiOp* ops, uint32_t count);
 void hw_spi_shutdown(void);
 
 /* ---- 1-Wire for programs (onewire.c) --------------------------------------- */
@@ -317,12 +329,12 @@ void hw_spi_shutdown(void);
 /*
  * A device by its ROM code, or with rom 0 the whole bus: no other program
  * may then use it, and the program sends RESET and ROM commands itself.
- * HW_STATUS_BUSY when that conflicts or the ROM is taken,
- * HW_STATUS_INVALID_ARGUMENT for a ROM whose CRC is wrong.
+ * -WM_EINUSE when that conflicts or the ROM is taken,
+ * -WM_EINVAL for a ROM whose CRC is wrong.
  */
-HwStatus hw_onewire_open(const char* bus_name, uint32_t length, uint64_t rom, uint32_t* out_id);
+int hw_onewire_open(const char* bus_name, uint32_t length, uint64_t rom, uint32_t* out_id);
 void hw_onewire_close(uint32_t id);
-HwStatus hw_onewire_transaction(uint32_t id, const HwOneWireOp* ops, uint32_t count);
+int hw_onewire_transaction(uint32_t id, const HwOneWireOp* ops, uint32_t count);
 
 /* Where a ROM search stands, kept by the program between calls. */
 typedef struct HwOneWireSearch
@@ -334,7 +346,7 @@ typedef struct HwOneWireSearch
 
 /* The next ROM into state->rom (*out_found 1), or *out_found 0 when there are no more. */
 #define HW_ONEWIRE_SEARCH_ALARM 0x01U
-HwStatus hw_onewire_search(const char* bus_name, uint32_t length, HwOneWireSearch* state, uint32_t flags,
+int hw_onewire_search(const char* bus_name, uint32_t length, HwOneWireSearch* state, uint32_t flags,
                            uint8_t* out_found);
 void hw_onewire_shutdown(void);
 
@@ -342,14 +354,14 @@ void hw_onewire_shutdown(void);
 #define HW_COUNTER_PROP_KIND      1U
 #define HW_COUNTER_PROP_MAX_HZ    2U
 #define HW_COUNTER_PROP_FILTER_NS 3U
-/* HW_STATUS_INVALID_ARGUMENT for a mode of the other kind. */
-HwStatus hw_counter_open(const char* name, uint32_t length, uint32_t mode, uint32_t filter_ns, uint32_t* out_id);
+/* -WM_EINVAL for a mode of the other kind. */
+int hw_counter_open(const char* name, uint32_t length, uint32_t mode, uint32_t filter_ns, uint32_t* out_id);
 void hw_counter_close(uint32_t id);
-HwStatus hw_counter_read(uint32_t id, int32_t* out_count);
-HwStatus hw_counter_write(uint32_t id, int32_t count);
+int hw_counter_read(uint32_t id, int32_t* out_count);
+int hw_counter_write(uint32_t id, int32_t count);
 /* Ready for wait.any while the count is below low or above high; INT32_MIN, INT32_MAX stops watching. */
-HwStatus hw_counter_watch(uint32_t id, int32_t low, int32_t high);
-HwStatus hw_counter_get(uint32_t id, uint32_t property, uint32_t* out_value);
+int hw_counter_watch(uint32_t id, int32_t low, int32_t high);
+int hw_counter_get(uint32_t id, uint32_t property, uint32_t* out_value);
 uint8_t hw_counter_ready(uint32_t id);
 /* Events from interrupt handlers, and watched counters read by the library. */
 void hw_counter_poll(void);
@@ -362,23 +374,23 @@ void hw_counter_shutdown(void);
 #define HW_DAC_PROP_MAX        2U
 #define HW_DAC_PROP_FULL_SCALE 3U
 #define HW_DAC_PROP_VALUE      4U
-/* HW_STATUS_BUSY when another program owns the channel or its pin. */
-HwStatus hw_dac_open(const char* name, uint32_t length, uint32_t* out_id);
+/* -WM_EINUSE when another program owns the channel or its pin. */
+int hw_dac_open(const char* name, uint32_t length, uint32_t* out_id);
 void hw_dac_close(uint32_t id);
-/* HW_STATUS_INVALID_ARGUMENT past the largest value. */
-HwStatus hw_dac_write(uint32_t id, uint32_t raw);
-HwStatus hw_dac_write_mv(uint32_t id, uint32_t mv);
-HwStatus hw_dac_get(uint32_t id, uint32_t property, uint32_t* out_value);
+/* -WM_EINVAL past the largest value. */
+int hw_dac_write(uint32_t id, uint32_t raw);
+int hw_dac_write_mv(uint32_t id, uint32_t mv);
+int hw_dac_get(uint32_t id, uint32_t property, uint32_t* out_value);
 void hw_dac_shutdown(void);
 
 /* ---- Analog inputs for programs (adc.c) ------------------------------------ */
 #define HW_ADC_PROP_RESOLUTION 1U
 #define HW_ADC_PROP_MAX        2U
 #define HW_ADC_PROP_FULL_SCALE 3U
-HwStatus hw_adc_open(const char* name, uint32_t length, uint32_t* out_id);
-HwStatus hw_adc_read(uint32_t id, uint32_t* out_raw);
-HwStatus hw_adc_read_mv(uint32_t id, uint32_t* out_mv);
-HwStatus hw_adc_get(uint32_t id, uint32_t property, uint32_t* out_value);
+int hw_adc_open(const char* name, uint32_t length, uint32_t* out_id);
+int hw_adc_read(uint32_t id, uint32_t* out_raw);
+int hw_adc_read_mv(uint32_t id, uint32_t* out_mv);
+int hw_adc_get(uint32_t id, uint32_t property, uint32_t* out_value);
 void hw_adc_shutdown(void);
 
 /* ---- PWM outputs for programs (pwm.c) -------------------------------------- */
@@ -386,10 +398,10 @@ void hw_adc_shutdown(void);
 #define HW_PWM_PROP_DUTY      2U
 #define HW_PWM_ACTIVE_LOW     0x01U
 /* Duty as the program sees it: 0 off .. 65535 fully on. */
-HwStatus hw_pwm_open(const char* name, uint32_t length, uint32_t frequency_hz, uint32_t flags, uint32_t* out_id);
-HwStatus hw_pwm_set_duty(uint32_t id, uint32_t duty);
-HwStatus hw_pwm_set_frequency(uint32_t id, uint32_t frequency_hz);
-HwStatus hw_pwm_get(uint32_t id, uint32_t property, uint32_t* out_value);
+int hw_pwm_open(const char* name, uint32_t length, uint32_t frequency_hz, uint32_t flags, uint32_t* out_id);
+int hw_pwm_set_duty(uint32_t id, uint32_t duty);
+int hw_pwm_set_frequency(uint32_t id, uint32_t frequency_hz);
+int hw_pwm_get(uint32_t id, uint32_t property, uint32_t* out_value);
 void hw_pwm_close(uint32_t id);
 void hw_pwm_shutdown(void);
 
@@ -397,13 +409,13 @@ void hw_pwm_shutdown(void);
 #define HW_UART_PROP_BAUD      1U
 #define HW_UART_PROP_AVAILABLE 2U
 #define HW_UART_PROP_ERRORS    3U
-HwStatus hw_uart_open(const char* name, uint32_t length, uint32_t baud, uint32_t format, uint32_t* out_id);
+int hw_uart_open(const char* name, uint32_t length, uint32_t baud, uint32_t format, uint32_t* out_id);
 void hw_uart_close(uint32_t id);
 uint32_t hw_uart_read(uint32_t id, uint8_t* out, uint32_t max);
-HwStatus hw_uart_write(uint32_t id, const uint8_t* data, uint32_t size, uint32_t* out_written);
-/* 0 when the port can take bytes again; starts a wait otherwise (HW_STATUS_PENDING). */
-HwStatus hw_uart_wait_writable(uint32_t id, uint32_t timeout_ms);
-HwStatus hw_uart_get(uint32_t id, uint32_t property, uint32_t* out_value);
+int hw_uart_write(uint32_t id, const uint8_t* data, uint32_t size, uint32_t* out_written);
+/* 0 when the port can take bytes again; starts a wait otherwise (-WM_EINPROGRESS). */
+int hw_uart_wait_writable(uint32_t id, uint32_t timeout_ms);
+int hw_uart_get(uint32_t id, uint32_t property, uint32_t* out_value);
 uint8_t hw_uart_ready(uint32_t id);
 /* Deliver what ports reported from interrupt handlers. */
 void hw_uart_poll(void);
@@ -411,14 +423,14 @@ void hw_uart_shutdown(void);
 
 /* ---- Pulse trains for programs (pulse.c) ----------------------------------- */
 #define HW_PULSE_PROP_RESOLUTION 1U
-HwStatus hw_pulse_open(const char* name, uint32_t length, uint32_t flags, uint32_t* out_id);
+int hw_pulse_open(const char* name, uint32_t length, uint32_t flags, uint32_t* out_id);
 void hw_pulse_close(uint32_t id);
-HwStatus hw_pulse_send(uint32_t id, const uint32_t* items, uint32_t count, uint32_t carrier_hz);
-HwStatus hw_pulse_send_bits(uint32_t id, const uint8_t* data, uint32_t length, const uint32_t timing[4]);
-/* Items captured in *out_count when done at once; HW_STATUS_PENDING delivers the count on wakeup. */
-HwStatus hw_pulse_receive(uint32_t id, uint32_t* items, uint32_t max, uint32_t idle_ns, uint32_t timeout_ms,
+int hw_pulse_send(uint32_t id, const uint32_t* items, uint32_t count, uint32_t carrier_hz);
+int hw_pulse_send_bits(uint32_t id, const uint8_t* data, uint32_t length, const uint32_t timing[4]);
+/* Items captured in *out_count when done at once; -WM_EINPROGRESS delivers the count on wakeup. */
+int hw_pulse_receive(uint32_t id, uint32_t* items, uint32_t max, uint32_t idle_ns, uint32_t timeout_ms,
                           uint32_t* out_count);
-HwStatus hw_pulse_get(uint32_t id, uint32_t property, uint32_t* out_value);
+int hw_pulse_get(uint32_t id, uint32_t property, uint32_t* out_value);
 void hw_pulse_poll(void);
 void hw_pulse_finish_task(uint32_t task_id);
 void hw_pulse_shutdown(void);

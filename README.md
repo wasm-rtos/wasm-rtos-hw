@@ -91,42 +91,12 @@ kind of each is its type's name in lower case (`HwSpiBus`: `hw_spi_bus`).
 ### Results
 
 ```c
-typedef enum HwStatus
-{
-    HW_STATUS_OK = 0,
-    HW_STATUS_ERROR,
-    HW_STATUS_INVALID_ARGUMENT,
-    HW_STATUS_OUT_OF_MEMORY,
-    HW_STATUS_WASM_ERROR,
-    HW_STATUS_TASK_DEAD,
-    HW_STATUS_TASK_NOT_FOUND,
-    HW_STATUS_NO_READY_TASKS,
-    HW_STATUS_BUFFER_TOO_SMALL,
-    HW_STATUS_UNSUPPORTED,
-    HW_STATUS_OUT_OF_BOUNDS,
-    HW_STATUS_QUEUE_FULL,
-    HW_STATUS_QUEUE_EMPTY,
-    HW_STATUS_QUEUE_NOT_FOUND,
-    HW_STATUS_TIMEOUT,
-    HW_STATUS_BUSY,
-    HW_STATUS_NOT_OWNER,
-    HW_STATUS_MUTEX_NOT_FOUND,
-    HW_STATUS_SEMAPHORE_FULL,
-    HW_STATUS_SEMAPHORE_NOT_FOUND,
-    HW_STATUS_EVENT_GROUP_NOT_FOUND,
-    HW_STATUS_TIMER_NOT_FOUND,
-    HW_STATUS_ABORTED,
-    HW_STATUS_NOT_WAITING,
-    HW_STATUS_LIMIT_REACHED,
-    HW_STATUS_FILE_NOT_FOUND,
-    HW_STATUS_NOT_A_DIRECTORY,
-    HW_STATUS_IS_A_DIRECTORY,
-    HW_STATUS_READ_ONLY,
-    HW_STATUS_END_OF_DIRECTORY,
-    HW_STATUS_NACK,       /* a bus: no device answered */
-    HW_STATUS_BUS_ERROR,
-    HW_STATUS_PENDING     /* a bus port: the transfer goes on in the background (hw_bus_complete) */
-} HwStatus;
+/* Every call returns an int: 0, or -WM_E... of wm.h, the codes every brick of wasm-rtos gives (decision 37 */
+/* of wasm-rtos-vm); why in wm_last_reason(). A port answers the same way: */
+/*   -WM_EINVAL a bad argument, -WM_EINUSE taken, -WM_ENACK no device answered, -WM_EBUS the bus failed, */
+/*   -WM_EINPROGRESS the transfer goes on in the background (hw_bus_complete). */
+enum { HW_REASON_NO_PORT = 0x1001, HW_REASON_NO_ROOM, HW_REASON_TAKEN /* ... */ };   /* the devices' own reasons (hw_reasons.def) */
+extern const WmReasonTexts hw_error_texts;   /* their texts, a part: not listed, none */
 ```
 
 ### Pins
@@ -159,9 +129,9 @@ typedef struct HwGpioPort
 {
     WmPart part;   /* hw_gpio_port */
     void* context;
-    HwStatus (*configure)(void* context, uint32_t pin, uint32_t flags);
-    HwStatus (*write)(void* context, uint32_t pin, uint8_t level);
-    HwStatus (*read)(void* context, uint32_t pin, uint8_t* out_level);
+    int      (*configure)(void* context, uint32_t pin, uint32_t flags);
+    int      (*write)(void* context, uint32_t pin, uint8_t level);
+    int      (*read)(void* context, uint32_t pin, uint8_t* out_level);
 } HwGpioPort;
 typedef struct HwPin { WmPart part; const char* name; uint32_t pin; uint32_t capabilities; uint32_t options; } HwPin;
 void     hw_gpio_edge(uint32_t pin, uint32_t edges);   /* from its interrupt handler */
@@ -202,12 +172,12 @@ typedef struct HwDisplayPort
 {
     WmPart part;   /* hw_display_port */
     void* context;
-    HwStatus (*write)(void* context, uint32_t display, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+    int      (*write)(void* context, uint32_t display, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
                       uint32_t format, const void* pixels, uint32_t size);
-    HwStatus (*fill)(void* context, uint32_t display, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+    int      (*fill)(void* context, uint32_t display, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
                      uint32_t format, uint32_t color);
-    HwStatus (*flush)(void* context, uint32_t display);
-    HwStatus (*set_brightness)(void* context, uint32_t display, uint8_t level);
+    int      (*flush)(void* context, uint32_t display);
+    int      (*set_brightness)(void* context, uint32_t display, uint8_t level);
 } HwDisplayPort;
 typedef struct HwDisplay { WmPart part; const char* name; uint32_t display; const HwDisplayInfo* info; } HwDisplay;
 ```
@@ -237,19 +207,19 @@ typedef struct HwInputInfo
 typedef struct HwInput { WmPart part; const char* name; uint32_t device; const HwInputInfo* info; } HwInput;
 
 /* From its interrupt handler or poll: codes are the Linux input codes. */
-HwStatus hw_input_key(uint32_t device, uint32_t code, uint8_t down);
-HwStatus hw_input_rotate(uint32_t device, uint32_t code, int32_t steps);
+int      hw_input_key(uint32_t device, uint32_t code, uint8_t down);
+int      hw_input_rotate(uint32_t device, uint32_t code, int32_t steps);
 #define HW_INPUT_TOUCH_UP   0U
 #define HW_INPUT_TOUCH_DOWN 1U
 #define HW_INPUT_TOUCH_MOVE 2U
-HwStatus hw_input_touch(uint32_t device, uint32_t contact, uint32_t phase, uint32_t x, uint32_t y);
-HwStatus hw_input_text(uint32_t device, uint32_t code_point);
+int      hw_input_touch(uint32_t device, uint32_t contact, uint32_t phase, uint32_t x, uint32_t y);
+int      hw_input_text(uint32_t device, uint32_t code_point);
 ```
 
 ### I2C, SPI and 1-Wire
 
 A transaction is a list of ops; a port that moves the bytes in the
-background (DMA) returns `HW_STATUS_PENDING` and calls `hw_bus_complete`
+background (DMA) returns `-WM_EINPROGRESS` and calls `hw_bus_complete`
 when done, and the other programs run meanwhile.
 
 ```c
@@ -257,7 +227,7 @@ when done, and the other programs run meanwhile.
 #define HW_BUS_I2C 1U
 #define HW_BUS_SPI 2U
 #define HW_BUS_ONEWIRE 3U
-void hw_bus_complete(uint32_t kind, uint32_t bus, HwStatus status);   /* a PENDING transfer ended */
+void hw_bus_complete(uint32_t kind, uint32_t bus, int      status);   /* a PENDING transfer ended */
 
 #define HW_I2C_WRITE 1U
 #define HW_I2C_READ  2U
@@ -271,8 +241,8 @@ typedef struct HwI2cPort
 {
     WmPart part;   /* hw_i2c_port */
     void* context;
-    HwStatus (*transaction)(void* context, uint32_t bus, uint32_t address, uint32_t frequency_hz,
-                            const HwI2cOp* ops, uint32_t count);   /* HW_STATUS_NACK: no device at address */
+    int      (*transaction)(void* context, uint32_t bus, uint32_t address, uint32_t frequency_hz,
+                            const HwI2cOp* ops, uint32_t count);   /* -WM_ENACK: no device at address */
     void (*finish)(void* context, uint32_t bus);                    /* may be NULL */
 } HwI2cPort;
 typedef struct HwI2cBus { WmPart part; const char* name; uint32_t bus; uint32_t frequency_hz; } HwI2cBus;
@@ -295,7 +265,7 @@ typedef struct HwSpiPort
 {
     WmPart part;   /* hw_spi_port */
     void* context;
-    HwStatus (*transaction)(void* context, uint32_t bus, uint32_t mode, uint32_t frequency_hz,
+    int      (*transaction)(void* context, uint32_t bus, uint32_t mode, uint32_t frequency_hz,
                             const HwSpiOp* ops, uint32_t count);   /* chip select is a pin the library drives */
     void (*finish)(void* context, uint32_t bus);
 } HwSpiPort;
@@ -319,9 +289,9 @@ typedef struct HwOneWirePort
 {
     WmPart part;   /* hw_onewire_port */
     void* context;
-    HwStatus (*transaction)(void* context, uint32_t bus, const HwOneWireOp* ops, uint32_t count);
+    int      (*transaction)(void* context, uint32_t bus, const HwOneWireOp* ops, uint32_t count);
     /* optional, one step of a ROM search: bit 0 the bit, bit 1 its complement, bit 2 the direction written */
-    HwStatus (*triplet)(void* context, uint32_t bus, uint8_t direction, uint8_t* out_bits);
+    int      (*triplet)(void* context, uint32_t bus, uint8_t direction, uint8_t* out_bits);
     void (*finish)(void* context, uint32_t bus);
 } HwOneWirePort;
 /* on a pin, named after it: "gpio4" */
@@ -341,8 +311,8 @@ typedef struct HwAdcPort
 {
     WmPart part;   /* hw_adc_port */
     void* context;
-    HwStatus (*read)(void* context, uint32_t channel, uint32_t* out_raw);
-    HwStatus (*read_mv)(void* context, uint32_t channel, uint32_t* out_mv);   /* calibrated where the chip can */
+    int      (*read)(void* context, uint32_t channel, uint32_t* out_raw);
+    int      (*read_mv)(void* context, uint32_t channel, uint32_t* out_mv);   /* calibrated where the chip can */
 } HwAdcPort;
 typedef struct HwAdcChannel { WmPart part; const char* name; uint32_t channel; const HwAdcInfo* info; } HwAdcChannel;
 
@@ -356,8 +326,8 @@ typedef struct HwDacPort
 {
     WmPart part;   /* hw_dac_port */
     void* context;
-    HwStatus (*start)(void* context, uint32_t channel);
-    HwStatus (*write)(void* context, uint32_t channel, uint32_t raw);
+    int      (*start)(void* context, uint32_t channel);
+    int      (*write)(void* context, uint32_t channel, uint32_t raw);
     void (*stop)(void* context, uint32_t channel);
 } HwDacPort;
 /* named "gpio25": that pin, taken while a program uses it */
@@ -374,9 +344,9 @@ typedef struct HwPwmPort
 {
     WmPart part;   /* hw_pwm_port */
     void* context;
-    HwStatus (*start)(void* context, uint32_t pin, uint32_t frequency_hz, uint32_t duty, uint32_t* out_frequency_hz);
-    HwStatus (*set_duty)(void* context, uint32_t pin, uint32_t duty);
-    HwStatus (*set_frequency)(void* context, uint32_t pin, uint32_t frequency_hz, uint32_t* out_frequency_hz);
+    int      (*start)(void* context, uint32_t pin, uint32_t frequency_hz, uint32_t duty, uint32_t* out_frequency_hz);
+    int      (*set_duty)(void* context, uint32_t pin, uint32_t duty);
+    int      (*set_frequency)(void* context, uint32_t pin, uint32_t frequency_hz, uint32_t* out_frequency_hz);
     void (*stop)(void* context, uint32_t pin);
 } HwPwmPort;
 
@@ -388,16 +358,16 @@ typedef struct HwPulsePort
 {
     WmPart part;   /* hw_pulse_port */
     void* context;
-    HwStatus (*configure)(void* context, uint32_t pin, uint32_t flags);
-    HwStatus (*send)(void* context, uint32_t pin, const uint32_t* items, uint32_t count, uint32_t carrier_hz);
-    HwStatus (*send_bits)(void* context, uint32_t pin, const uint8_t* data, uint32_t length, const uint32_t timing[4]);
-    HwStatus (*receive)(void* context, uint32_t pin, uint32_t* items, uint32_t max, uint32_t idle_ns,
+    int      (*configure)(void* context, uint32_t pin, uint32_t flags);
+    int      (*send)(void* context, uint32_t pin, const uint32_t* items, uint32_t count, uint32_t carrier_hz);
+    int      (*send_bits)(void* context, uint32_t pin, const uint8_t* data, uint32_t length, const uint32_t timing[4]);
+    int      (*receive)(void* context, uint32_t pin, uint32_t* items, uint32_t max, uint32_t idle_ns,
                         uint32_t timeout_ms, uint32_t* out_count);   /* may be NULL */
     void (*finish)(void* context, uint32_t pin);
     void (*release)(void* context, uint32_t pin);
     uint32_t resolution_ns;
 } HwPulsePort;
-void     hw_pulse_complete(uint32_t pin, HwStatus status, uint32_t count);   /* a PENDING train ended */
+void     hw_pulse_complete(uint32_t pin, int      status, uint32_t count);   /* a PENDING train ended */
 ```
 
 ### Serial ports
@@ -413,8 +383,8 @@ typedef struct HwUartPort
 {
     WmPart part;   /* hw_uart_port */
     void* context;
-    HwStatus (*configure)(void* context, uint32_t uart, uint32_t baud, uint32_t format, uint32_t* out_baud);
-    HwStatus (*write)(void* context, uint32_t uart, const uint8_t* data, uint32_t size, uint32_t* out_written);
+    int      (*configure)(void* context, uint32_t uart, uint32_t baud, uint32_t format, uint32_t* out_baud);
+    int      (*write)(void* context, uint32_t uart, const uint8_t* data, uint32_t size, uint32_t* out_written);
     void (*close)(void* context, uint32_t uart);   /* may be NULL */
 } HwUartPort;
 typedef struct HwUart { WmPart part; const char* name; uint32_t number; uint32_t max_baud; } HwUart;
@@ -445,10 +415,10 @@ typedef struct HwCounterPort
 {
     WmPart part;   /* hw_counter_port */
     void* context;
-    HwStatus (*start)(void* context, uint32_t unit, uint32_t mode, uint32_t filter_ns, uint32_t* out_filter_ns);
-    HwStatus (*read)(void* context, uint32_t unit, int32_t* out_count);
-    HwStatus (*write)(void* context, uint32_t unit, int32_t count);
-    HwStatus (*watch)(void* context, uint32_t unit, int32_t low, int32_t high);   /* may be NULL: polled */
+    int      (*start)(void* context, uint32_t unit, uint32_t mode, uint32_t filter_ns, uint32_t* out_filter_ns);
+    int      (*read)(void* context, uint32_t unit, int32_t* out_count);
+    int      (*write)(void* context, uint32_t unit, int32_t count);
+    int      (*watch)(void* context, uint32_t unit, int32_t low, int32_t high);   /* may be NULL: polled */
     void (*stop)(void* context, uint32_t unit);
 } HwCounterPort;
 typedef struct HwCounter { WmPart part; const char* name; uint32_t unit; const HwCounterInfo* info; } HwCounter;

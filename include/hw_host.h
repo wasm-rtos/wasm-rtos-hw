@@ -28,7 +28,7 @@
  */
 
 #define HW_HOST_FUNCTION(NAME) \
-    WmResult NAME(WmRuntime* runtime, void* hw_host_user, uint32_t* hw_host_slot, WmMemory* hw_host_memory)
+    int NAME(WmRuntime* runtime, void* hw_host_user, uint32_t* hw_host_slot, WmMemory* hw_host_memory)
 #define HW_HOST_RETURNS(TYPE) TYPE* const raw_return = (TYPE*)(void*)hw_host_slot
 #define HW_HOST_ARG(TYPE, NAME) \
     TYPE NAME; \
@@ -38,13 +38,13 @@
     do \
     { \
         *raw_return = (VALUE); \
-        return NULL; \
+        return 0; \
     } while (0)
 #define HW_HOST_CHECK_ADDR(ADDRESS, LENGTH) \
     do \
     { \
         if (!hw_host_memory_in_bounds(hw_host_memory, (uint32_t)(ADDRESS), (uint64_t)(LENGTH))) \
-            return hw_host_out_of_bounds; \
+            return wm_fail(WM_ETRAPPED, WM_REASON_OUT_OF_BOUNDS_MEMORY_ACCESS); \
     } while (0)
 #define HW_HOST_LOAD32(ADDRESS) hw_host_load32(runtime, hw_host_memory, (uint32_t)(ADDRESS))
 #define HW_HOST_LOAD64(ADDRESS) hw_host_load64(runtime, hw_host_memory, (uint32_t)(ADDRESS))
@@ -75,9 +75,9 @@ static inline int hw_host_memory_in_bounds(const WmMemory* memory, uint32_t addr
     return (uint64_t)address + length <= size;
 }
 /* An access in bounds that failed (paged memory): the call traps when the host function returns. */
-static inline void hw_host_fault(WmRuntime* runtime, WmResult result)
+static inline void hw_host_fault(WmRuntime* runtime, int result)
 {
-    if (result != NULL)
+    if (result < 0)
     {
         (void)wm_trap(runtime, result);
     }
@@ -120,8 +120,6 @@ static inline uint64_t hw_host_read64(const void* pointer)
 }
 static inline void hw_host_write32(void* pointer, uint32_t value) { memcpy(pointer, &value, sizeof(value)); }
 static inline void hw_host_write64(void* pointer, uint64_t value) { memcpy(pointer, &value, sizeof(value)); }
-/* The trap HW_HOST_CHECK_ADDR returns. */
-extern const char hw_host_out_of_bounds[];
 
 /* The id of the program (task) whose call runs now, never 0 inside a call. */
 uint32_t hw_host_task_id(void);
@@ -132,19 +130,19 @@ uint32_t hw_host_task_id(void);
  * a wait and makes the wakeup deliver the result in ABI form (the value on
  * success, a negative ABI error otherwise).
  */
-HwStatus hw_host_guest_begin(uint32_t* raw_return);
-WmResult hw_host_guest_end(void);
+int hw_host_guest_begin(uint32_t* raw_return);
+int hw_host_guest_end(void);
 
 /* ---- The program's memory ------------------------------------------------ */
 
 /*
  * The calling program's memory is reached by address, as it may be paged:
- * ranges are checked (HW_STATUS_OUT_OF_BOUNDS when outside it, with
+ * ranges are checked (-WM_EFAULT when outside it, with
  * addresses near 4 GiB) and bytes copied in or out.
  */
-HwStatus hw_host_guest_check(uint32_t address, uint32_t length);
-HwStatus hw_host_guest_read(uint32_t address, void* out, uint32_t length);
-HwStatus hw_host_guest_write(uint32_t address, const void* data, uint32_t length);
+int hw_host_guest_check(uint32_t address, uint32_t length);
+int hw_host_guest_read(uint32_t address, void* out, uint32_t length);
+int hw_host_guest_write(uint32_t address, const void* data, uint32_t length);
 
 /*
  * A range of the program's memory a port works on in place. data points
@@ -176,12 +174,12 @@ typedef struct HwGuestBuffer
     uint8_t pinned;
 } HwGuestBuffer;
 typedef struct HwGuestKept HwGuestKept;
-HwStatus hw_host_buffer_open(HwGuestBuffer* buffer, uint32_t address, uint32_t length, uint8_t access);
-HwStatus hw_host_buffer_close(HwGuestBuffer* buffer);
+int hw_host_buffer_open(HwGuestBuffer* buffer, uint32_t address, uint32_t length, uint8_t access);
+int hw_host_buffer_close(HwGuestBuffer* buffer);
 /* Let a buffer go without writing a copy back. */
 void hw_host_buffer_drop(HwGuestBuffer* buffer);
 void hw_host_buffer_keep(HwGuestBuffer* buffer, HwGuestKept** list);
-HwStatus hw_host_kept_close(HwGuestKept** list);
+int hw_host_kept_close(HwGuestKept** list);
 
 /* ---- Waiting ------------------------------------------------------------- */
 
@@ -190,15 +188,15 @@ HwStatus hw_host_kept_close(HwGuestKept** list);
  * program blocks until hw_host_signal_wake(key) or the timeout. It starts
  * in a call between hw_host_guest_begin and hw_host_guest_end.
  */
-HwStatus hw_host_signal_wait(uint32_t key, uint32_t timeout_ms);
+int hw_host_signal_wait(uint32_t key, uint32_t timeout_ms);
 void hw_host_signal_wake(uint32_t key);
 /* Programs in wait.any whose devices became ready: look again. */
 void hw_host_wait_any_recheck(void);
 
 /* The calling program waits for its background transfer. */
-HwStatus hw_host_transfer_wait_begin(void);
+int hw_host_transfer_wait_begin(void);
 /* The transfer of task_id ended with status and value; wakes it. */
-void hw_host_transfer_wait_end(uint32_t task_id, HwStatus status, uint32_t value);
+void hw_host_transfer_wait_end(uint32_t task_id, int status, uint32_t value);
 
 /* ---- Time ---------------------------------------------------------------- */
 
@@ -210,7 +208,7 @@ uint32_t hw_host_tick_ms(void);
 
 /*
  * The stream a driver's save writes and its restore reads: numbers
- * little-endian. The first failure sticks: HW_STATUS_INVALID_ARGUMENT marks
+ * little-endian. The first failure sticks: -WM_EINVAL marks
  * a stream that does not agree with itself.
  */
 typedef struct HwSystemStream HwSystemStream;
@@ -228,9 +226,9 @@ uint64_t hw_host_system_get64(HwSystemStream* stream);
 uint32_t hw_host_system_get_max(HwSystemStream* stream, uint32_t max);
 /* Bytes put with hw_host_system_put_bytes into out (at most max; more breaks the stream); their count. */
 uint32_t hw_host_system_get_bytes(HwSystemStream* stream, void* out, uint32_t max);
-void hw_host_system_fail(HwSystemStream* stream, HwStatus status);
-/* A driver cannot save now: why, for the last error. */
-void hw_host_system_refuse(HwSystemStream* stream, HwStatus status, const char* why);
+void hw_host_system_fail(HwSystemStream* stream, int status);
+/* A driver cannot save now: fails with code and reason (hw_reasons.def), for the last error. */
+void hw_host_system_refuse(HwSystemStream* stream, int code, uint32_t reason);
 uint8_t hw_host_system_ok(const HwSystemStream* stream);
 
 #endif

@@ -36,42 +36,42 @@ static const HwI2cPort* g_i2c_port = &hw_i2c_no_port;
 
 extern const HwBusKind hw_i2c_kind;
 
-HwStatus hw_i2c_port_set(const HwI2cPort* port)
+int hw_i2c_port_set(const HwI2cPort* port)
 {
     if (port == NULL)
     {
         g_i2c_port = &hw_i2c_no_port;
-        return HW_STATUS_OK;
+        return 0;
     }
     if (port->transaction == NULL)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     g_i2c_port = port;
-    return HW_STATUS_OK;
+    return 0;
 }
 
 extern const HwDriver hw_i2c_driver;
 
-HwStatus hw_i2c_add_bus(const char* name, uint32_t bus, uint32_t frequency_hz)
+int hw_i2c_add_bus(const char* name, uint32_t bus, uint32_t frequency_hz)
 {
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     if (frequency_hz == 0U)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     status = hw_bus_add(&hw_i2c_kind, name, bus, frequency_hz);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         return status;
     }
     /* A platform with these devices gives programs the i2c interface. */
-    if (hw_driver_add(&hw_i2c_driver) != HW_STATUS_OK)
+    if (hw_driver_add(&hw_i2c_driver) != 0)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
-    return HW_STATUS_OK;
+    return 0;
 }
 
 uint32_t hw_i2c_get_owner(uint32_t bus, uint32_t address)
@@ -89,32 +89,32 @@ uint32_t hw_i2c_get_owner(uint32_t bus, uint32_t address)
     return 0U;
 }
 
-HwStatus hw_i2c_open(const char* bus_name, uint32_t length, uint32_t address, uint32_t* out_id)
+int hw_i2c_open(const char* bus_name, uint32_t length, uint32_t address, uint32_t* out_id)
 {
     HwBus* bus = NULL;
     HwI2cDevice* slot = NULL;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     uint32_t index = 0U;
 
     if (!(g_i2c_port != &hw_i2c_no_port))
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     status = hw_bus_find(&hw_i2c_kind, bus_name, length, &bus);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         return status;
     }
     if (address > 0x7FU)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     for (index = 0U; index < HW_I2C_MAX_DEVICES; ++index)
     {
         HwI2cDevice* device = &g_i2c.devices[index];
         if (device->on.owner != 0U && device->on.bus == bus && device->address == address)
         {
-            return HW_STATUS_BUSY;
+            return -WM_EINUSE;
         }
         if (device->on.owner == 0U && slot == NULL)
         {
@@ -123,13 +123,13 @@ HwStatus hw_i2c_open(const char* bus_name, uint32_t length, uint32_t address, ui
     }
     if (slot == NULL)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
     slot->on.bus = bus;
     slot->address = address;
     slot->on.owner = hw_host_task_id();
     *out_id = (uint32_t)(slot - g_i2c.devices + 1);
-    return HW_STATUS_OK;
+    return 0;
 }
 
 void hw_i2c_close(uint32_t id)
@@ -142,24 +142,24 @@ void hw_i2c_close(uint32_t id)
     }
 }
 
-HwStatus hw_i2c_transaction(uint32_t id, const HwI2cOp* ops, uint32_t count)
+int hw_i2c_transaction(uint32_t id, const HwI2cOp* ops, uint32_t count)
 {
     HwI2cDevice* device = (HwI2cDevice*)hw_bus_device(&hw_i2c_kind, id);
     uint32_t index = 0U;
 
     if (device == NULL || count > HW_BUS_MAX_OPS)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if (!(g_i2c_port != &hw_i2c_no_port))
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     for (index = 0U; index < count; ++index)
     {
         if (ops[index].kind != HW_I2C_WRITE && ops[index].kind != HW_I2C_READ)
         {
-            return HW_STATUS_INVALID_ARGUMENT;
+            return -WM_EINVAL;
         }
     }
     return hw_bus_start(device->on.bus, device->address, device->on.bus->frequency_hz, 0U, 0U, ops, count, 1U);
@@ -174,7 +174,7 @@ void hw_i2c_shutdown(void)
 
 /* ---- What bus.c asks of the kind ------------------------------------------- */
 
-static HwStatus hw_i2c_run(HwBus* bus)
+static int hw_i2c_run(HwBus* bus)
 {
     return g_i2c_port->transaction(g_i2c_port->context, bus->bus, bus->device, bus->transfer_hz, ((HwI2cBusState*)bus)->ops,
                                   bus->count);
@@ -204,7 +204,7 @@ static int32_t hw_i2c_read_op(const uint8_t* record, HwBusBuffers* buffers, void
                              kind == HW_I2C_WRITE ? HW_GUEST_IN : HW_GUEST_OUT, &op->data);
 }
 
-static HwStatus hw_i2c_run_ops(uint32_t id, const void* ops, uint32_t count)
+static int hw_i2c_run_ops(uint32_t id, const void* ops, uint32_t count)
 {
     return hw_i2c_transaction(id, (const HwI2cOp*)ops, count);
 }
@@ -215,7 +215,7 @@ static void hw_i2c_save_device(HwSystemStream* stream, const HwBusDevice* device
     hw_host_system_put32(stream, ((const HwI2cDevice*)device)->address);
 }
 
-static uint8_t hw_i2c_restore_device(HwSystemStream* stream, HwBusDevice* device, const HwBus* bus, const char** gone)
+static uint8_t hw_i2c_restore_device(HwSystemStream* stream, HwBusDevice* device, const HwBus* bus, uint32_t* gone)
 {
     (void)gone;
     ((HwI2cDevice*)device)->address = hw_host_system_get_max(stream, 0x7FU);
@@ -258,7 +258,7 @@ static HW_HOST_FUNCTION(hw_i2c_call_open)
     char bus_storage[HW_ABI_NAME_MAX];
     uint32_t id = 0U;
     int32_t handle = 0;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     HW_ABI_UNUSED();
 
     handle = hw_abi_read_name(bus_address, bus_length, bus_storage, &bus);
@@ -330,18 +330,18 @@ const HwDriver hw_i2c_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static WmResult hw_i2c_port_attach(const WmPart* part)
+static int hw_i2c_port_attach(const WmPart* part)
 {
     return hw_part_result(hw_i2c_port_set((const HwI2cPort*)part));
 }
 
-static WmResult hw_i2c_port_detach(const WmPart* part)
+static int hw_i2c_port_detach(const WmPart* part)
 {
     (void)part;
     return hw_part_result(hw_i2c_port_set(NULL));
 }
 
-static WmResult hw_i2c_bus_part_attach(const WmPart* part)
+static int hw_i2c_bus_part_attach(const WmPart* part)
 {
     const HwI2cBus* p = (const HwI2cBus*)part;
     return hw_part_result(hw_i2c_add_bus(p->name, p->bus, p->frequency_hz));

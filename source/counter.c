@@ -58,24 +58,24 @@ static HwCounterState* hw_counter_open_slot(uint32_t id)
     return counter != NULL && counter->owner != 0U ? counter : NULL;
 }
 
-HwStatus hw_counter_port_set(const HwCounterPort* port)
+int hw_counter_port_set(const HwCounterPort* port)
 {
     if (port == NULL)
     {
         g_counter_port = &hw_counter_no_port;
-        return HW_STATUS_OK;
+        return 0;
     }
     if (port->start == NULL || port->read == NULL || port->write == NULL || port->stop == NULL)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     g_counter_port = port;
-    return HW_STATUS_OK;
+    return 0;
 }
 
 extern const HwDriver hw_counter_driver;
 
-HwStatus hw_counter_add(const char* name, uint32_t unit, const HwCounterInfo* info)
+int hw_counter_add(const char* name, uint32_t unit, const HwCounterInfo* info)
 {
     size_t length = name != NULL ? strlen(name) : 0U;
     HwCounterState* slot = NULL;
@@ -85,7 +85,7 @@ HwStatus hw_counter_add(const char* name, uint32_t unit, const HwCounterInfo* in
     if (length == 0U || length > HW_COUNTER_NAME_MAX || info == NULL ||
         (info->kind != HW_COUNTER_PULSE && info->kind != HW_COUNTER_QUADRATURE))
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     for (index = 0U; index < HW_COUNTER_MAX; ++index)
     {
@@ -93,7 +93,7 @@ HwStatus hw_counter_add(const char* name, uint32_t unit, const HwCounterInfo* in
         if (entry != NULL && (entry->unit == unit ||
                               (entry->name_length == length && memcmp(entry->name, name, length) == 0)))
         {
-            return HW_STATUS_BUSY;
+            return -WM_EINUSE;
         }
         if (entry == NULL && free_index == HW_COUNTER_MAX)
         {
@@ -102,12 +102,12 @@ HwStatus hw_counter_add(const char* name, uint32_t unit, const HwCounterInfo* in
     }
     if (free_index == HW_COUNTER_MAX)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
     slot = (HwCounterState*)calloc(1U, sizeof(HwCounterState));
     if (slot == NULL)
     {
-        return HW_STATUS_OUT_OF_MEMORY;
+        return -WM_ENOMEM;
     }
     slot->unit = unit;
     slot->name = name;
@@ -115,11 +115,11 @@ HwStatus hw_counter_add(const char* name, uint32_t unit, const HwCounterInfo* in
     slot->info = *info;
     g_counter.counters[free_index] = slot;
     /* A platform with these devices gives programs the counter interface. */
-    if (hw_driver_add(&hw_counter_driver) != HW_STATUS_OK)
+    if (hw_driver_add(&hw_counter_driver) != 0)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
-    return HW_STATUS_OK;
+    return 0;
 }
 
 uint32_t hw_counter_get_owner(uint32_t unit)
@@ -157,13 +157,13 @@ static uint8_t hw_counter_mode_fits(uint8_t kind, uint32_t mode)
                                     : mode >= HW_COUNTER_X1 && mode <= HW_COUNTER_X4;
 }
 
-HwStatus hw_counter_open(const char* name, uint32_t length, uint32_t mode, uint32_t filter_ns, uint32_t* out_id)
+int hw_counter_open(const char* name, uint32_t length, uint32_t mode, uint32_t filter_ns, uint32_t* out_id)
 {
     HwCounterState* counter = NULL;
     uint8_t any = 0U;
     uint32_t id = 0U;
     uint32_t index = 0U;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     for (index = 0U; index < HW_COUNTER_MAX; ++index)
     {
@@ -177,23 +177,23 @@ HwStatus hw_counter_open(const char* name, uint32_t length, uint32_t mode, uint3
     }
     if (g_counter_port == &hw_counter_no_port || (counter == NULL && !any))
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     if (counter == NULL)
     {
-        return HW_STATUS_FILE_NOT_FOUND;
+        return -WM_ENOTFOUND;
     }
     if (!hw_counter_mode_fits(counter->info.kind, mode))
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if (counter->owner != 0U)
     {
-        return HW_STATUS_BUSY;
+        return -WM_EINUSE;
     }
     counter->filter_ns = filter_ns;
     status = g_counter_port->start(g_counter_port->context, counter->unit, mode, filter_ns, &counter->filter_ns);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         return status;
     }
@@ -205,7 +205,7 @@ HwStatus hw_counter_open(const char* name, uint32_t length, uint32_t mode, uint3
     counter->outside = 0U;
     (void)hw_isr_flag_take(&(counter->event));
     *out_id = id;
-    return HW_STATUS_OK;
+    return 0;
 }
 
 void hw_counter_close(uint32_t id)
@@ -225,16 +225,16 @@ void hw_counter_close(uint32_t id)
     counter->outside = 0U;
 }
 
-HwStatus hw_counter_read(uint32_t id, int32_t* out_count)
+int hw_counter_read(uint32_t id, int32_t* out_count)
 {
     HwCounterState* counter = hw_counter_open_slot(id);
 
     if (counter == NULL)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     return (g_counter_port != &hw_counter_no_port) ? g_counter_port->read(g_counter_port->context, counter->unit, out_count)
-                              : HW_STATUS_UNSUPPORTED;
+                              : -WM_EUNSUPPORTED;
 }
 
 /* Read the count and note whether it left the window; 1 when that changed to outside. */
@@ -243,7 +243,7 @@ static uint8_t hw_counter_check(HwCounterState* counter)
     int32_t count = 0;
     uint8_t was = counter->outside;
 
-    if (!counter->watching || g_counter_port->read(g_counter_port->context, counter->unit, &count) != HW_STATUS_OK)
+    if (!counter->watching || g_counter_port->read(g_counter_port->context, counter->unit, &count) != 0)
     {
         return 0U;
     }
@@ -251,39 +251,39 @@ static uint8_t hw_counter_check(HwCounterState* counter)
     return counter->outside && !was;
 }
 
-HwStatus hw_counter_write(uint32_t id, int32_t count)
+int hw_counter_write(uint32_t id, int32_t count)
 {
     HwCounterState* counter = hw_counter_open_slot(id);
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     if (counter == NULL)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if (g_counter_port == &hw_counter_no_port)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     status = g_counter_port->write(g_counter_port->context, counter->unit, count);
-    if (status == HW_STATUS_OK && counter->watching)
+    if (status == 0 && counter->watching)
     {
         counter->outside = count < counter->low || count > counter->high;
     }
     return status;
 }
 
-HwStatus hw_counter_watch(uint32_t id, int32_t low, int32_t high)
+int hw_counter_watch(uint32_t id, int32_t low, int32_t high)
 {
     HwCounterState* counter = hw_counter_open_slot(id);
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     if (counter == NULL || low > high)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if (g_counter_port == &hw_counter_no_port)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     counter->low = low;
     counter->high = high;
@@ -293,7 +293,7 @@ HwStatus hw_counter_watch(uint32_t id, int32_t low, int32_t high)
     if (g_counter_port->watch != NULL)
     {
         status = g_counter_port->watch(g_counter_port->context, counter->unit, low, high);
-        if (status != HW_STATUS_OK)
+        if (status != 0)
         {
             counter->watching = 0U;
             return status;
@@ -301,30 +301,30 @@ HwStatus hw_counter_watch(uint32_t id, int32_t low, int32_t high)
     }
     /* The count may be outside already. */
     (void)hw_counter_check(counter);
-    return HW_STATUS_OK;
+    return 0;
 }
 
-HwStatus hw_counter_get(uint32_t id, uint32_t property, uint32_t* out_value)
+int hw_counter_get(uint32_t id, uint32_t property, uint32_t* out_value)
 {
     HwCounterState* counter = hw_counter_open_slot(id);
 
     if (counter == NULL)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     switch (property)
     {
         case HW_COUNTER_PROP_KIND:
             *out_value = counter->info.kind;
-            return HW_STATUS_OK;
+            return 0;
         case HW_COUNTER_PROP_MAX_HZ:
             *out_value = counter->info.max_hz;
-            return HW_STATUS_OK;
+            return 0;
         case HW_COUNTER_PROP_FILTER_NS:
             *out_value = counter->filter_ns;
-            return HW_STATUS_OK;
+            return 0;
         default:
-            return HW_STATUS_UNSUPPORTED;
+            return -WM_EUNSUPPORTED;
     }
 }
 
@@ -438,9 +438,9 @@ static void hw_counter_save(HwSystemStream* stream)
         {
             continue;
         }
-        if (g_counter_port->read(g_counter_port->context, counter->unit, &value) != HW_STATUS_OK)
+        if (g_counter_port->read(g_counter_port->context, counter->unit, &value) != 0)
         {
-            hw_host_system_refuse(stream, HW_STATUS_ERROR, "a counter cannot be read");
+            HW_REFUSE(stream, COUNTER_UNREADABLE);
             return;
         }
         hw_host_system_put32(stream, index + 1U);
@@ -479,7 +479,7 @@ static void hw_counter_restore(HwSystemStream* stream)
         HwCounterState* counter = NULL;
         uint32_t id = 0U;
         uint32_t index = 0U;
-        HwStatus status = HW_STATUS_OK;
+        int status = 0;
 
         if (!hw_host_system_ok(stream))
         {
@@ -497,37 +497,37 @@ static void hw_counter_restore(HwSystemStream* stream)
         }
         if (counter == NULL || g_counter_port == &hw_counter_no_port)
         {
-            hw_host_system_device(stream, &hw_counter_driver, old_id, 0U, NULL);
+            hw_host_system_device(stream, &hw_counter_driver, old_id, 0U, 0U);
             continue;
         }
         if (counter->owner != 0U || owner == 0U || low > high)
         {
-            hw_host_system_fail(stream, HW_STATUS_INVALID_ARGUMENT);
+            hw_host_system_fail(stream, -WM_EINVAL);
             return;
         }
         status = hw_counter_mode_fits(counter->info.kind, mode)
             ? g_counter_port->start(g_counter_port->context, counter->unit, mode, filter_ns, &counter->filter_ns)
-            : HW_STATUS_UNSUPPORTED;
-        if (status == HW_STATUS_OK)
+            : -WM_EUNSUPPORTED;
+        if (status == 0)
         {
             status = g_counter_port->write(g_counter_port->context, counter->unit, value);
-            if (status != HW_STATUS_OK)
+            if (status != 0)
             {
                 g_counter_port->stop(g_counter_port->context, counter->unit);
             }
         }
         /* The window as the program set it; a port that watches is told again. */
-        if (status == HW_STATUS_OK && watching && g_counter_port->watch != NULL)
+        if (status == 0 && watching && g_counter_port->watch != NULL)
         {
             status = g_counter_port->watch(g_counter_port->context, counter->unit, low, high);
-            if (status != HW_STATUS_OK)
+            if (status != 0)
             {
                 g_counter_port->stop(g_counter_port->context, counter->unit);
             }
         }
-        if (status != HW_STATUS_OK)
+        if (status != 0)
         {
-            hw_host_system_device(stream, &hw_counter_driver, old_id, 0U, "a device it held cannot be set up");
+            hw_host_system_device(stream, &hw_counter_driver, old_id, 0U, HW_REASON_DEVICE_NOT_SET_UP);
             continue;
         }
         counter->owner = owner;
@@ -539,7 +539,7 @@ static void hw_counter_restore(HwSystemStream* stream)
         /* Polled at the same moments as before the sleep. */
         counter->last_poll_ms = last_poll_ms;
         (void)hw_isr_flag_take(&(counter->event));
-        hw_host_system_device(stream, &hw_counter_driver, old_id, id, NULL);
+        hw_host_system_device(stream, &hw_counter_driver, old_id, id, 0U);
     }
 }
 #endif
@@ -554,7 +554,7 @@ typedef struct HwAbiCounterOpen
     uint32_t filter_ns;
 } HwAbiCounterOpen;
 
-static HwStatus hw_counter_call_opener(const char* name, uint32_t length, void* context, uint32_t* out_id)
+static int hw_counter_call_opener(const char* name, uint32_t length, void* context, uint32_t* out_id)
 {
     const HwAbiCounterOpen* open = (const HwAbiCounterOpen*)context;
     return hw_counter_open(name, length, open->mode, open->filter_ns, out_id);
@@ -582,19 +582,19 @@ static HW_HOST_FUNCTION(hw_counter_call_read)
     uint32_t id = 0U;
     int found = hw_driver_handle_get(&hw_counter_driver, handle, &id);
     int32_t count = 0;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     HW_ABI_UNUSED();
 
     if (!found)
     {
         HW_HOST_RETURN(-WR_EBADH);
     }
-    if (hw_host_guest_check(out_address, sizeof(count)) != HW_STATUS_OK)
+    if (hw_host_guest_check(out_address, sizeof(count)) != 0)
     {
         HW_HOST_RETURN(-WR_EFAULT);
     }
     status = hw_counter_read(id, &count);
-    if (status == HW_STATUS_OK)
+    if (status == 0)
     {
         (void)hw_host_guest_write(out_address, &count, sizeof(count));
     }
@@ -642,7 +642,7 @@ static HW_HOST_FUNCTION(hw_counter_call_get)
     uint32_t id = 0U;
     int found = hw_driver_handle_get(&hw_counter_driver, handle, &id);
     uint32_t value = 0U;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     HW_ABI_UNUSED();
 
     if (!found)
@@ -680,18 +680,18 @@ const HwDriver hw_counter_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static WmResult hw_counter_port_attach(const WmPart* part)
+static int hw_counter_port_attach(const WmPart* part)
 {
     return hw_part_result(hw_counter_port_set((const HwCounterPort*)part));
 }
 
-static WmResult hw_counter_port_detach(const WmPart* part)
+static int hw_counter_port_detach(const WmPart* part)
 {
     (void)part;
     return hw_part_result(hw_counter_port_set(NULL));
 }
 
-static WmResult hw_counter_part_attach(const WmPart* part)
+static int hw_counter_part_attach(const WmPart* part)
 {
     const HwCounter* p = (const HwCounter*)part;
     return hw_part_result(hw_counter_add(p->name, p->unit, p->info));

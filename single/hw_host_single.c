@@ -52,7 +52,7 @@ static struct
     /* The call in progress: where its result goes, and what its wait came to. */
     uint32_t* slot;
     uint8_t waited;
-    HwStatus status;
+    int status;
     uint32_t value;
     /* A wait for a signal or a transfer: its key (0: a transfer) and whether it ended. */
     uint32_t key;
@@ -113,40 +113,40 @@ uint32_t hw_host_tick_ms(void) { return (uint32_t)hw_host_time_ms64(); }
 
 /* ---- Its memory ------------------------------------------------------------ */
 
-static HwStatus hw_single_fault(WmResult result)
+static int hw_single_fault(int result)
 {
-    if (result != NULL && g_single.runtime != NULL)
+    if (result != 0 && g_single.runtime != 0)
     {
         (void)wm_trap(g_single.runtime, result);
     }
-    return result == NULL ? HW_STATUS_OK : HW_STATUS_OUT_OF_BOUNDS;
+    return result == 0 ? 0 : -WM_EFAULT;
 }
 
-HwStatus hw_host_guest_check(uint32_t address, uint32_t length)
+int hw_host_guest_check(uint32_t address, uint32_t length)
 {
-    return hw_host_memory_in_bounds(g_single.memory, address, length) ? HW_STATUS_OK : HW_STATUS_OUT_OF_BOUNDS;
+    return hw_host_memory_in_bounds(g_single.memory, address, length) ? 0 : -WM_EFAULT;
 }
 
-HwStatus hw_host_guest_read(uint32_t address, void* out, uint32_t length)
+int hw_host_guest_read(uint32_t address, void* out, uint32_t length)
 {
     if (!hw_host_memory_in_bounds(g_single.memory, address, length))
     {
-        return HW_STATUS_OUT_OF_BOUNDS;
+        return -WM_EFAULT;
     }
     return hw_single_fault(wm_memory_read(g_single.memory, address, out, length));
 }
 
-HwStatus hw_host_guest_write(uint32_t address, const void* data, uint32_t length)
+int hw_host_guest_write(uint32_t address, const void* data, uint32_t length)
 {
     if (!hw_host_memory_in_bounds(g_single.memory, address, length))
     {
-        return HW_STATUS_OUT_OF_BOUNDS;
+        return -WM_EFAULT;
     }
     return hw_single_fault(wm_memory_write(g_single.memory, address, data, length));
 }
 
 /* In place when the memory is one block; else a copy, written back on close when the port writes it. */
-HwStatus hw_host_buffer_open(HwGuestBuffer* buffer, uint32_t address, uint32_t length, uint8_t access)
+int hw_host_buffer_open(HwGuestBuffer* buffer, uint32_t address, uint32_t length, uint8_t access)
 {
     uint32_t size = 0U;
     uint8_t* base;
@@ -157,29 +157,29 @@ HwStatus hw_host_buffer_open(HwGuestBuffer* buffer, uint32_t address, uint32_t l
     buffer->access = access;
     if (!hw_host_memory_in_bounds(g_single.memory, address, length))
     {
-        return HW_STATUS_OUT_OF_BOUNDS;
+        return -WM_EFAULT;
     }
     if (length == 0U)
     {
-        return HW_STATUS_OK;
+        return 0;
     }
     base = (uint8_t*)wm_memory_data(g_single.memory, &size);
     if (base != NULL && (uint64_t)address + length <= size)
     {
         buffer->data = base + address;
-        return HW_STATUS_OK;
+        return 0;
     }
     if ((buffer->data = (uint8_t*)malloc(length)) == NULL)
     {
-        return HW_STATUS_OUT_OF_MEMORY;
+        return -WM_ENOMEM;
     }
     buffer->copied = 1U;
     return hw_single_fault(wm_memory_read(g_single.memory, address, buffer->data, length));
 }
 
-HwStatus hw_host_buffer_close(HwGuestBuffer* buffer)
+int hw_host_buffer_close(HwGuestBuffer* buffer)
 {
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     if (buffer->copied)
     {
         if (buffer->access & HW_GUEST_OUT)
@@ -216,14 +216,14 @@ void hw_host_buffer_keep(HwGuestBuffer* buffer, HwGuestKept** list)
     buffer->copied = 0U;
 }
 
-HwStatus hw_host_kept_close(HwGuestKept** list)
+int hw_host_kept_close(HwGuestKept** list)
 {
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     while (*list != NULL)
     {
         HwGuestKept* kept = *list;
-        HwStatus one = hw_host_buffer_close(&kept->buffer);
-        if (status == HW_STATUS_OK)
+        int one = hw_host_buffer_close(&kept->buffer);
+        if (status == 0)
         {
             status = one;
         }
@@ -235,23 +235,23 @@ HwStatus hw_host_kept_close(HwGuestKept** list)
 
 /* ---- Waiting: right there, polling the drivers -------------------------------- */
 
-HwStatus hw_host_guest_begin(uint32_t* raw_return)
+int hw_host_guest_begin(uint32_t* raw_return)
 {
     g_single.slot = raw_return;
     g_single.waited = 0U;
-    return HW_STATUS_OK;
+    return 0;
 }
 
-WmResult hw_host_guest_end(void)
+int hw_host_guest_end(void)
 {
     if (g_single.waited && g_single.slot != NULL)
     {
         *(int32_t*)(void*)g_single.slot =
-            g_single.status == HW_STATUS_OK ? (int32_t)(g_single.value & 0x7FFFFFFFU) : hw_abi_error(g_single.status);
+            g_single.status == 0 ? (int32_t)(g_single.value & 0x7FFFFFFFU) : hw_abi_error(g_single.status);
     }
     g_single.slot = NULL;
     g_single.waited = 0U;
-    return NULL;
+    return 0;
 }
 
 /* Poll until woken or timeout_ms passed (HW_WAIT_FOREVER: no limit). */
@@ -259,7 +259,7 @@ static void hw_single_wait(uint32_t timeout_ms)
 {
     uint64_t start = hw_host_time_ms64();
     g_single.woken = 0U;
-    g_single.status = HW_STATUS_OK;
+    g_single.status = 0;
     g_single.value = 0U;
     for (;;)
     {
@@ -271,7 +271,7 @@ static void hw_single_wait(uint32_t timeout_ms)
         }
         if (timeout_ms != HW_WAIT_FOREVER && hw_host_time_ms64() - start >= timeout_ms)
         {
-            g_single.status = HW_STATUS_TIMEOUT;
+            g_single.status = -WM_ETIMEOUT;
             break;
         }
         if (g_single.idle != NULL)
@@ -282,12 +282,12 @@ static void hw_single_wait(uint32_t timeout_ms)
     g_single.waited = 1U;
 }
 
-HwStatus hw_host_signal_wait(uint32_t key, uint32_t timeout_ms)
+int hw_host_signal_wait(uint32_t key, uint32_t timeout_ms)
 {
     g_single.key = key;
     hw_single_wait(timeout_ms);
     g_single.key = 0U;
-    return HW_STATUS_OK;
+    return 0;
 }
 
 void hw_host_signal_wake(uint32_t key)
@@ -300,14 +300,14 @@ void hw_host_signal_wake(uint32_t key)
 
 void hw_host_wait_any_recheck(void) {}
 
-HwStatus hw_host_transfer_wait_begin(void)
+int hw_host_transfer_wait_begin(void)
 {
     g_single.key = 0U;
     hw_single_wait(HW_WAIT_FOREVER);
-    return HW_STATUS_OK;
+    return 0;
 }
 
-void hw_host_transfer_wait_end(uint32_t task_id, HwStatus status, uint32_t value)
+void hw_host_transfer_wait_end(uint32_t task_id, int status, uint32_t value)
 {
     (void)task_id;
     g_single.woken = 1U;
@@ -382,7 +382,7 @@ static HW_HOST_FUNCTION(hw_single_wait_any)
     {
         HW_HOST_RETURN(-WR_EINVAL);
     }
-    if (hw_host_guest_read(handles_address, handles, count * (uint32_t)sizeof(int32_t)) != HW_STATUS_OK)
+    if (hw_host_guest_read(handles_address, handles, count * (uint32_t)sizeof(int32_t)) != 0)
     {
         HW_HOST_RETURN(-WR_EFAULT);
     }
@@ -414,7 +414,7 @@ static HW_HOST_FUNCTION(hw_single_wait_any)
 }
 
 /* The devices' imports, and handle-close and wait-any, for wm_instance_new. */
-WmResult hw_single_resolve(void* context, const char* module, uint32_t module_length, const char* name,
+int hw_single_resolve(void* context, const char* module, uint32_t module_length, const char* name,
                            uint32_t name_length, uint8_t kind, WmExtern* out)
 {
     static const uint8_t i32[] = {WM_I32, WM_I32, WM_I32};
@@ -428,19 +428,19 @@ WmResult hw_single_resolve(void* context, const char* module, uint32_t module_le
         {
             if (g_single.close_func == NULL && !(g_single.close_func = wm_host_function_new(i32, 1, i32, 1, hw_single_close, NULL)))
             {
-                return "exhaustion: out of memory";
+                return wm_fail(WM_ENOMEM, WM_REASON_OUT_OF_MEMORY);
             }
             out->as.func = g_single.close_func;
-            return NULL;
+            return 0;
         }
         if (interface_length == 4U && memcmp(interface, "wait", 4U) == 0 && name_length == 3U && memcmp(name, "any", 3U) == 0)
         {
             if (g_single.wait_func == NULL && !(g_single.wait_func = wm_host_function_new(i32, 3, i32, 1, hw_single_wait_any, NULL)))
             {
-                return "exhaustion: out of memory";
+                return wm_fail(WM_ENOMEM, WM_REASON_OUT_OF_MEMORY);
             }
             out->as.func = g_single.wait_func;
-            return NULL;
+            return 0;
         }
     }
     return hw_driver_resolve(context, module, module_length, name, name_length, kind, out);

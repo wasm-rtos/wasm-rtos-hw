@@ -39,24 +39,24 @@ static uint32_t hw_adc_max_raw(const HwAdcChannelState* channel)
     return channel->info.resolution_bits >= 32U ? UINT32_MAX : (1U << channel->info.resolution_bits) - 1U;
 }
 
-HwStatus hw_adc_port_set(const HwAdcPort* port)
+int hw_adc_port_set(const HwAdcPort* port)
 {
     if (port == NULL)
     {
         g_adc_port = &hw_adc_no_port;
-        return HW_STATUS_OK;
+        return 0;
     }
     if (port->read == NULL)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     g_adc_port = port;
-    return HW_STATUS_OK;
+    return 0;
 }
 
 extern const HwDriver hw_adc_driver;
 
-HwStatus hw_adc_add_channel(const char* name, uint32_t channel, const HwAdcInfo* info)
+int hw_adc_add_channel(const char* name, uint32_t channel, const HwAdcInfo* info)
 {
     size_t length = name != NULL ? strlen(name) : 0U;
     HwAdcChannelState* slot = NULL;
@@ -66,7 +66,7 @@ HwStatus hw_adc_add_channel(const char* name, uint32_t channel, const HwAdcInfo*
     if (length == 0U || length > HW_ADC_NAME_MAX || info == NULL || info->resolution_bits == 0U ||
         info->resolution_bits > 24U)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     for (index = 0U; index < HW_ADC_MAX; ++index)
     {
@@ -74,7 +74,7 @@ HwStatus hw_adc_add_channel(const char* name, uint32_t channel, const HwAdcInfo*
         if (entry != NULL && (entry->channel == channel ||
                               (entry->name_length == length && memcmp(entry->name, name, length) == 0)))
         {
-            return HW_STATUS_BUSY;
+            return -WM_EINUSE;
         }
         if (entry == NULL && free_index == HW_ADC_MAX)
         {
@@ -83,12 +83,12 @@ HwStatus hw_adc_add_channel(const char* name, uint32_t channel, const HwAdcInfo*
     }
     if (free_index == HW_ADC_MAX)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
     slot = (HwAdcChannelState*)calloc(1U, sizeof(HwAdcChannelState));
     if (slot == NULL)
     {
-        return HW_STATUS_OUT_OF_MEMORY;
+        return -WM_ENOMEM;
     }
     g_adc.channels[free_index] = slot;
     slot->channel = channel;
@@ -96,21 +96,21 @@ HwStatus hw_adc_add_channel(const char* name, uint32_t channel, const HwAdcInfo*
     slot->name_length = (uint8_t)length;
     slot->info = *info;
     /* A platform with these devices gives programs the adc interface. */
-    if (hw_driver_add(&hw_adc_driver) != HW_STATUS_OK)
+    if (hw_driver_add(&hw_adc_driver) != 0)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
-    return HW_STATUS_OK;
+    return 0;
 }
 
-HwStatus hw_adc_open(const char* name, uint32_t length, uint32_t* out_id)
+int hw_adc_open(const char* name, uint32_t length, uint32_t* out_id)
 {
     uint8_t any = 0U;
     uint32_t index = 0U;
 
     if (g_adc_port == &hw_adc_no_port)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     for (index = 0U; index < HW_ADC_MAX; ++index)
     {
@@ -119,27 +119,27 @@ HwStatus hw_adc_open(const char* name, uint32_t length, uint32_t* out_id)
         if (entry != NULL && entry->name_length == length && memcmp(entry->name, name, length) == 0)
         {
             *out_id = index + 1U;
-            return HW_STATUS_OK;
+            return 0;
         }
     }
-    return any ? HW_STATUS_FILE_NOT_FOUND : HW_STATUS_UNSUPPORTED;
+    return any ? -WM_ENOTFOUND : -WM_EUNSUPPORTED;
 }
 
-HwStatus hw_adc_read(uint32_t id, uint32_t* out_raw)
+int hw_adc_read(uint32_t id, uint32_t* out_raw)
 {
     HwAdcChannelState* channel = hw_adc_slot(id);
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     if (channel == NULL)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if (g_adc_port == &hw_adc_no_port)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     status = g_adc_port->read(g_adc_port->context, channel->channel, out_raw);
-    if (status == HW_STATUS_OK && *out_raw > hw_adc_max_raw(channel))
+    if (status == 0 && *out_raw > hw_adc_max_raw(channel))
     {
         *out_raw = hw_adc_max_raw(channel);
     }
@@ -147,30 +147,30 @@ HwStatus hw_adc_read(uint32_t id, uint32_t* out_raw)
 }
 
 /* The port's calibrated reading, or the raw value on the channel's scale, rounded. */
-HwStatus hw_adc_read_mv(uint32_t id, uint32_t* out_mv)
+int hw_adc_read_mv(uint32_t id, uint32_t* out_mv)
 {
     HwAdcChannelState* channel = hw_adc_slot(id);
     uint32_t raw = 0U;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     if (channel == NULL)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if (g_adc_port == &hw_adc_no_port)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     if (g_adc_port->read_mv != NULL)
     {
         status = g_adc_port->read_mv(g_adc_port->context, channel->channel, out_mv);
-        if (status != HW_STATUS_UNSUPPORTED)
+        if (status != -WM_EUNSUPPORTED)
         {
             return status;
         }
     }
     status = hw_adc_read(id, &raw);
-    if (status == HW_STATUS_OK)
+    if (status == 0)
     {
         uint64_t max = hw_adc_max_raw(channel);
         *out_mv = (uint32_t)(((uint64_t)raw * channel->info.full_scale_mv + max / 2U) / max);
@@ -178,20 +178,20 @@ HwStatus hw_adc_read_mv(uint32_t id, uint32_t* out_mv)
     return status;
 }
 
-HwStatus hw_adc_get(uint32_t id, uint32_t property, uint32_t* out_value)
+int hw_adc_get(uint32_t id, uint32_t property, uint32_t* out_value)
 {
     HwAdcChannelState* channel = hw_adc_slot(id);
 
     if (channel == NULL)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     switch (property)
     {
-        case HW_ADC_PROP_RESOLUTION: *out_value = channel->info.resolution_bits; return HW_STATUS_OK;
-        case HW_ADC_PROP_MAX: *out_value = hw_adc_max_raw(channel); return HW_STATUS_OK;
-        case HW_ADC_PROP_FULL_SCALE: *out_value = channel->info.full_scale_mv; return HW_STATUS_OK;
-        default: return HW_STATUS_UNSUPPORTED;
+        case HW_ADC_PROP_RESOLUTION: *out_value = channel->info.resolution_bits; return 0;
+        case HW_ADC_PROP_MAX: *out_value = hw_adc_max_raw(channel); return 0;
+        case HW_ADC_PROP_FULL_SCALE: *out_value = channel->info.full_scale_mv; return 0;
+        default: return -WM_EUNSUPPORTED;
     }
 }
 
@@ -255,7 +255,7 @@ static void hw_adc_restore(HwSystemStream* stream)
         }
         if (hw_host_system_ok(stream))
         {
-            hw_host_system_device(stream, &hw_adc_driver, old_id, (g_adc_port != &hw_adc_no_port) ? id : 0U, NULL);
+            hw_host_system_device(stream, &hw_adc_driver, old_id, (g_adc_port != &hw_adc_no_port) ? id : 0U, 0U);
         }
     }
 }
@@ -265,7 +265,7 @@ static void hw_adc_restore(HwSystemStream* stream)
  * The adc interface for programs
  * ------------------------------------------------------------------------ */
 
-static HwStatus hw_adc_call_opener(const char* name, uint32_t length, void* context, uint32_t* out_id)
+static int hw_adc_call_opener(const char* name, uint32_t length, void* context, uint32_t* out_id)
 {
     (void)context;
     return hw_adc_open(name, length, out_id);
@@ -301,7 +301,7 @@ static HW_HOST_FUNCTION(hw_adc_call_read)
     }
     {
         /* The call fills value: it must happen before value is read. */
-        HwStatus status = hw_adc_read(id, &value);
+        int status = hw_adc_read(id, &value);
         HW_HOST_RETURN(hw_driver_property(status, value));
     }
 }
@@ -321,7 +321,7 @@ static HW_HOST_FUNCTION(hw_adc_call_read_mv)
     }
     {
         /* The call fills value: it must happen before value is read. */
-        HwStatus status = hw_adc_read_mv(id, &value);
+        int status = hw_adc_read_mv(id, &value);
         HW_HOST_RETURN(hw_driver_property(status, value));
     }
 }
@@ -342,7 +342,7 @@ static HW_HOST_FUNCTION(hw_adc_call_get)
     }
     {
         /* The call fills value: it must happen before value is read. */
-        HwStatus status = hw_adc_get(id, property, &value);
+        int status = hw_adc_get(id, property, &value);
         HW_HOST_RETURN(hw_driver_property(status, value));
     }
 }
@@ -369,18 +369,18 @@ const HwDriver hw_adc_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static WmResult hw_adc_port_attach(const WmPart* part)
+static int hw_adc_port_attach(const WmPart* part)
 {
     return hw_part_result(hw_adc_port_set((const HwAdcPort*)part));
 }
 
-static WmResult hw_adc_port_detach(const WmPart* part)
+static int hw_adc_port_detach(const WmPart* part)
 {
     (void)part;
     return hw_part_result(hw_adc_port_set(NULL));
 }
 
-static WmResult hw_adc_channel_part_attach(const WmPart* part)
+static int hw_adc_channel_part_attach(const WmPart* part)
 {
     const HwAdcChannel* p = (const HwAdcChannel*)part;
     return hw_part_result(hw_adc_add_channel(p->name, p->channel, p->info));
