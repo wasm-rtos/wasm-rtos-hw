@@ -386,5 +386,5 @@ static int hw_adc_channel_part_attach(const WmPart* part)
     return hw_part_result(hw_adc_add_channel(p->name, p->channel, p->info));
 }
 
-const WmPartKind hw_adc_port = {"adc port", hw_adc_port_attach, hw_adc_port_detach};
-const WmPartKind hw_adc_channel = {"adc channel", hw_adc_channel_part_attach, NULL};
+const WmPartKind hw_adc_port = {"adc port", hw_adc_port_attach, hw_adc_port_detach, 0};
+const WmPartKind hw_adc_channel = {"adc channel", hw_adc_channel_part_attach, NULL, 0};

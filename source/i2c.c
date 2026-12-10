@@ -347,5 +347,5 @@ static int hw_i2c_bus_part_attach(const WmPart* part)
     return hw_part_result(hw_i2c_add_bus(p->name, p->bus, p->frequency_hz));
 }
 
-const WmPartKind hw_i2c_port = {"i2c port", hw_i2c_port_attach, hw_i2c_port_detach};
-const WmPartKind hw_i2c_bus = {"i2c bus", hw_i2c_bus_part_attach, NULL};
+const WmPartKind hw_i2c_port = {"i2c port", hw_i2c_port_attach, hw_i2c_port_detach, 0};
+const WmPartKind hw_i2c_bus = {"i2c bus", hw_i2c_bus_part_attach, NULL, 0};

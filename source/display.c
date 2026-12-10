@@ -652,5 +652,5 @@ static int hw_display_part_attach(const WmPart* part)
     return hw_part_result(hw_display_add(p->name, p->display, p->info));
 }
 
-const WmPartKind hw_display_port = {"display port", hw_display_port_attach, hw_display_port_detach};
-const WmPartKind hw_display = {"display", hw_display_part_attach, NULL};
+const WmPartKind hw_display_port = {"display port", hw_display_port_attach, hw_display_port_detach, 0};
+const WmPartKind hw_display = {"display", hw_display_part_attach, NULL, 0};

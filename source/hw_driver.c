@@ -100,7 +100,7 @@ static int hw_driver_attach(const WmPart* part)
     return hw_part_result(hw_driver_add((const HwDriver*)part));
 }
 
-const WmPartKind hw_driver = {"driver", hw_driver_attach, NULL};
+const WmPartKind hw_driver = {"driver", hw_driver_attach, NULL, 0};
 
 uint32_t hw_driver_count(void)
 {

@@ -502,5 +502,5 @@ static int hw_dac_channel_part_attach(const WmPart* part)
     return hw_part_result(hw_dac_add_channel(p->name, p->channel, p->info));
 }
 
-const WmPartKind hw_dac_port = {"dac port", hw_dac_port_attach, hw_dac_port_detach};
-const WmPartKind hw_dac_channel = {"dac channel", hw_dac_channel_part_attach, NULL};
+const WmPartKind hw_dac_port = {"dac port", hw_dac_port_attach, hw_dac_port_detach, 0};
+const WmPartKind hw_dac_channel = {"dac channel", hw_dac_channel_part_attach, NULL, 0};

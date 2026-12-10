@@ -394,4 +394,4 @@ static int hw_pwm_port_detach(const WmPart* part)
     return hw_part_result(hw_pwm_port_set(NULL));
 }
 
-const WmPartKind hw_pwm_port = {"pwm port", hw_pwm_port_attach, hw_pwm_port_detach};
+const WmPartKind hw_pwm_port = {"pwm port", hw_pwm_port_attach, hw_pwm_port_detach, 0};

@@ -132,7 +132,7 @@ static int hw_bus_tracer_detach(const WmPart* part)
     return 0;
 }
 
-const WmPartKind hw_bus_tracer = {"bus tracer", hw_bus_tracer_attach, hw_bus_tracer_detach};
+const WmPartKind hw_bus_tracer = {"bus tracer", hw_bus_tracer_attach, hw_bus_tracer_detach, 0};
 
 /* A finished transaction, to the trace. */
 static void hw_bus_report(const HwBus* bus, int status)

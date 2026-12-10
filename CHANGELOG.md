@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Parts' kinds have `first`** (wasm-rtos-vm decision 38): every kind sets
+  it, 0; the engine attaches allocators first wherever they are listed.
+
 - **Errors are the engine's codes** (wasm-rtos-vm decision 37): `HwStatus` is
   gone, every call and port returns 0 or `-WM_E...`; the devices' reasons are
   0x1000 on (`hw_reasons.def`), their texts the part `hw_error_texts`. A device
