@@ -45,24 +45,24 @@ static uint32_t hw_dac_max_raw(const HwDacChannelState* channel)
     return (1U << channel->info.resolution_bits) - 1U;
 }
 
-HwStatus hw_dac_port_set(const HwDacPort* port)
+int hw_dac_port_set(const HwDacPort* port)
 {
     if (port == NULL)
     {
         g_dac_port = &hw_dac_no_port;
-        return HW_STATUS_OK;
+        return 0;
     }
     if (port->write == NULL || port->stop == NULL)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     g_dac_port = port;
-    return HW_STATUS_OK;
+    return 0;
 }
 
 extern const HwDriver hw_dac_driver;
 
-HwStatus hw_dac_add_channel(const char* name, uint32_t channel, const HwDacInfo* info)
+int hw_dac_add_channel(const char* name, uint32_t channel, const HwDacInfo* info)
 {
     size_t length = name != NULL ? strlen(name) : 0U;
     HwDacChannelState* slot = NULL;
@@ -72,7 +72,7 @@ HwStatus hw_dac_add_channel(const char* name, uint32_t channel, const HwDacInfo*
     if (length == 0U || length > HW_DAC_NAME_MAX || info == NULL || info->resolution_bits == 0U ||
         info->resolution_bits > 24U || info->full_scale_mv == 0U)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     for (index = 0U; index < HW_DAC_MAX; ++index)
     {
@@ -80,7 +80,7 @@ HwStatus hw_dac_add_channel(const char* name, uint32_t channel, const HwDacInfo*
         if (entry != NULL && (entry->channel == channel ||
                               (entry->name_length == length && memcmp(entry->name, name, length) == 0)))
         {
-            return HW_STATUS_BUSY;
+            return -WM_EINUSE;
         }
         if (entry == NULL && free_index == HW_DAC_MAX)
         {
@@ -89,12 +89,12 @@ HwStatus hw_dac_add_channel(const char* name, uint32_t channel, const HwDacInfo*
     }
     if (free_index == HW_DAC_MAX)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
     slot = (HwDacChannelState*)calloc(1U, sizeof(HwDacChannelState));
     if (slot == NULL)
     {
-        return HW_STATUS_OUT_OF_MEMORY;
+        return -WM_ENOMEM;
     }
     slot->channel = channel;
     slot->name = name;
@@ -102,11 +102,11 @@ HwStatus hw_dac_add_channel(const char* name, uint32_t channel, const HwDacInfo*
     slot->info = *info;
     g_dac.channels[free_index] = slot;
     /* A platform with these devices gives programs the dac interface. */
-    if (hw_driver_add(&hw_dac_driver) != HW_STATUS_OK)
+    if (hw_driver_add(&hw_dac_driver) != 0)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
-    return HW_STATUS_OK;
+    return 0;
 }
 
 uint32_t hw_dac_get_owner(uint32_t channel)
@@ -123,13 +123,13 @@ uint32_t hw_dac_get_owner(uint32_t channel)
     return 0U;
 }
 
-HwStatus hw_dac_open(const char* name, uint32_t length, uint32_t* out_id)
+int hw_dac_open(const char* name, uint32_t length, uint32_t* out_id)
 {
     HwDacChannelState* channel = NULL;
     uint8_t any = 0U;
     uint32_t id = 0U;
     uint32_t index = 0U;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     for (index = 0U; index < HW_DAC_MAX; ++index)
     {
@@ -143,25 +143,25 @@ HwStatus hw_dac_open(const char* name, uint32_t length, uint32_t* out_id)
     }
     if (g_dac_port == &hw_dac_no_port || (channel == NULL && !any))
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     if (channel == NULL)
     {
-        return HW_STATUS_FILE_NOT_FOUND;
+        return -WM_ENOTFOUND;
     }
     if (channel->owner != 0U)
     {
-        return HW_STATUS_BUSY;
+        return -WM_EINUSE;
     }
     channel->gpio = 0U;
     /* The output is a GPIO pin: take it, so no program drives it digitally meanwhile. */
     status = hw_gpio_open(name, length, 0U, &channel->gpio);
-    if (status == HW_STATUS_FILE_NOT_FOUND || status == HW_STATUS_UNSUPPORTED)
+    if (status == -WM_ENOTFOUND || status == -WM_EUNSUPPORTED)
     {
         channel->gpio = 0U;
-        status = HW_STATUS_OK;
+        status = 0;
     }
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         channel->gpio = 0U;
         return status;
@@ -170,11 +170,11 @@ HwStatus hw_dac_open(const char* name, uint32_t length, uint32_t* out_id)
     {
         status = g_dac_port->start(g_dac_port->context, channel->channel);
     }
-    if (status == HW_STATUS_OK)
+    if (status == 0)
     {
         status = g_dac_port->write(g_dac_port->context, channel->channel, 0U);
     }
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         if (channel->gpio != 0U)
         {
@@ -186,7 +186,7 @@ HwStatus hw_dac_open(const char* name, uint32_t length, uint32_t* out_id)
     channel->value = 0U;
     channel->owner = hw_host_task_id();
     *out_id = id;
-    return HW_STATUS_OK;
+    return 0;
 }
 
 void hw_dac_close(uint32_t id)
@@ -210,21 +210,21 @@ void hw_dac_close(uint32_t id)
     channel->value = 0U;
 }
 
-HwStatus hw_dac_write(uint32_t id, uint32_t raw)
+int hw_dac_write(uint32_t id, uint32_t raw)
 {
     HwDacChannelState* channel = hw_dac_slot(id);
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     if (channel == NULL || raw > hw_dac_max_raw(channel))
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if (g_dac_port == &hw_dac_no_port)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     status = g_dac_port->write(g_dac_port->context, channel->channel, raw);
-    if (status == HW_STATUS_OK)
+    if (status == 0)
     {
         channel->value = raw;
     }
@@ -232,35 +232,35 @@ HwStatus hw_dac_write(uint32_t id, uint32_t raw)
 }
 
 /* The nearest raw value on the channel's scale. */
-HwStatus hw_dac_write_mv(uint32_t id, uint32_t mv)
+int hw_dac_write_mv(uint32_t id, uint32_t mv)
 {
     HwDacChannelState* channel = hw_dac_slot(id);
     uint64_t max = 0U;
 
     if (channel == NULL || mv > channel->info.full_scale_mv)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     max = hw_dac_max_raw(channel);
     return hw_dac_write(id, (uint32_t)(((uint64_t)mv * max + channel->info.full_scale_mv / 2U) /
                                        channel->info.full_scale_mv));
 }
 
-HwStatus hw_dac_get(uint32_t id, uint32_t property, uint32_t* out_value)
+int hw_dac_get(uint32_t id, uint32_t property, uint32_t* out_value)
 {
     HwDacChannelState* channel = hw_dac_slot(id);
 
     if (channel == NULL)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     switch (property)
     {
-        case HW_DAC_PROP_RESOLUTION: *out_value = channel->info.resolution_bits; return HW_STATUS_OK;
-        case HW_DAC_PROP_MAX: *out_value = hw_dac_max_raw(channel); return HW_STATUS_OK;
-        case HW_DAC_PROP_FULL_SCALE: *out_value = channel->info.full_scale_mv; return HW_STATUS_OK;
-        case HW_DAC_PROP_VALUE: *out_value = channel->value; return HW_STATUS_OK;
-        default: return HW_STATUS_UNSUPPORTED;
+        case HW_DAC_PROP_RESOLUTION: *out_value = channel->info.resolution_bits; return 0;
+        case HW_DAC_PROP_MAX: *out_value = hw_dac_max_raw(channel); return 0;
+        case HW_DAC_PROP_FULL_SCALE: *out_value = channel->info.full_scale_mv; return 0;
+        case HW_DAC_PROP_VALUE: *out_value = channel->value; return 0;
+        default: return -WM_EUNSUPPORTED;
     }
 }
 
@@ -320,10 +320,10 @@ static void hw_dac_restore(HwSystemStream* stream)
         uint32_t old_gpio = hw_host_system_get32(stream);
         uint32_t value = hw_host_system_get32(stream);
         HwDacChannelState* channel = NULL;
-        const char* gone = NULL;
+        uint32_t gone = 0U;
         uint32_t gpio = 0U;
         uint32_t index = 0U;
-        HwStatus status = HW_STATUS_OK;
+        int status = 0;
 
         if (!hw_host_system_ok(stream))
         {
@@ -339,12 +339,12 @@ static void hw_dac_restore(HwSystemStream* stream)
         }
         if (channel == NULL || g_dac_port == &hw_dac_no_port)
         {
-            hw_host_system_device(stream, &hw_dac_driver, old_id, 0U, NULL);
+            hw_host_system_device(stream, &hw_dac_driver, old_id, 0U, 0U);
             continue;
         }
         if (channel->owner != 0U || owner == 0U)
         {
-            hw_host_system_fail(stream, HW_STATUS_INVALID_ARGUMENT);
+            hw_host_system_fail(stream, -WM_EINVAL);
             return;
         }
         /* The pin under the output, which gpio restored first. */
@@ -359,29 +359,29 @@ static void hw_dac_restore(HwSystemStream* stream)
         }
         if (value > hw_dac_max_raw(channel))
         {
-            status = HW_STATUS_INVALID_ARGUMENT;
+            status = -WM_EINVAL;
         }
-        if (status == HW_STATUS_OK && g_dac_port->start != NULL)
+        if (status == 0 && g_dac_port->start != NULL)
         {
             status = g_dac_port->start(g_dac_port->context, channel->channel);
         }
-        if (status == HW_STATUS_OK)
+        if (status == 0)
         {
             status = g_dac_port->write(g_dac_port->context, channel->channel, value);
         }
-        if (status != HW_STATUS_OK)
+        if (status != 0)
         {
             if (gpio != 0U)
             {
                 hw_gpio_close(gpio);
             }
-            hw_host_system_device(stream, &hw_dac_driver, old_id, 0U, "a device it held cannot be set up");
+            hw_host_system_device(stream, &hw_dac_driver, old_id, 0U, HW_REASON_DEVICE_NOT_SET_UP);
             continue;
         }
         channel->gpio = gpio;
         channel->value = value;
         channel->owner = owner;
-        hw_host_system_device(stream, &hw_dac_driver, old_id, (uint32_t)(index), NULL);
+        hw_host_system_device(stream, &hw_dac_driver, old_id, (uint32_t)(index), 0U);
     }
 }
 #endif
@@ -390,7 +390,7 @@ static void hw_dac_restore(HwSystemStream* stream)
  * The dac interface for programs
  * ------------------------------------------------------------------------ */
 
-static HwStatus hw_dac_call_opener(const char* name, uint32_t length, void* context, uint32_t* out_id)
+static int hw_dac_call_opener(const char* name, uint32_t length, void* context, uint32_t* out_id)
 {
     (void)context;
     return hw_dac_open(name, length, out_id);
@@ -451,7 +451,7 @@ static HW_HOST_FUNCTION(hw_dac_call_get)
     uint32_t id = 0U;
     int found = hw_driver_handle_get(&hw_dac_driver, handle, &id);
     uint32_t value = 0U;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     HW_ABI_UNUSED();
 
     if (!found)
@@ -485,18 +485,18 @@ const HwDriver hw_dac_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static WmResult hw_dac_port_attach(const WmPart* part)
+static int hw_dac_port_attach(const WmPart* part)
 {
     return hw_part_result(hw_dac_port_set((const HwDacPort*)part));
 }
 
-static WmResult hw_dac_port_detach(const WmPart* part)
+static int hw_dac_port_detach(const WmPart* part)
 {
     (void)part;
     return hw_part_result(hw_dac_port_set(NULL));
 }
 
-static WmResult hw_dac_channel_part_attach(const WmPart* part)
+static int hw_dac_channel_part_attach(const WmPart* part)
 {
     const HwDacChannel* p = (const HwDacChannel*)part;
     return hw_part_result(hw_dac_add_channel(p->name, p->channel, p->info));

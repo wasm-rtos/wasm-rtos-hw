@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Errors are the engine's codes** (wasm-rtos-vm decision 37): `HwStatus` is
+  gone, every call and port returns 0 or `-WM_E...`; the devices' reasons are
+  0x1000 on (`hw_reasons.def`), their texts the part `hw_error_texts`. A device
+  taken by another is `-WM_EINUSE`; programs see what they saw.
+
 - **A board as parts** (the engine's parts, `wm.h`): every port and what
   is on it is a part — a constant structure whose first field is its kind,
   the board a list of pointers to them, the same in C and C++. The ports

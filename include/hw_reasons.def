@@ -1,0 +1,16 @@
+/*
+ * Why the devices failed (wasm-rtos-vm decision 37): one line per reason,
+ * its name, the code a call fails with (wm.h, WM_E...) and its text. The
+ * devices' reasons are 0x1000 on; the engine's own (an access out of a
+ * program's memory, out of memory) are the engine's. Included where a list
+ * is made of them: the names (hw.h), the texts (hw_error.c).
+ */
+
+WM_REASON(NO_PORT, EUNSUPPORTED, "unsupported: no port for it before it")
+WM_REASON(NO_ROOM, ENOMEM, "exhaustion: no room for it")
+WM_REASON(TAKEN, EINVAL, "invalid: taken already, or a part the devices cannot take")
+WM_REASON(DEVICE_NOT_SET_UP, EIO, "a device it held cannot be set up")
+WM_REASON(DISPLAY_LOSES_PICTURE, EUNSUPPORTED, "unsupported: a display in use loses its picture in the sleep")
+WM_REASON(PULSE_ON_ITS_WAY, EINUSE, "a pulse train is on its way: try after the next slice")
+WM_REASON(TRANSFER_ON_ITS_WAY, EINUSE, "a bus transfer is on its way: try after the next slice")
+WM_REASON(COUNTER_UNREADABLE, EIO, "a counter cannot be read")

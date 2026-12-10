@@ -78,24 +78,24 @@ static uint32_t hw_uart_available(HwUartState* uart)
     return hw_isr_count_load(&(uart->head)) - hw_isr_count_load(&(uart->tail));
 }
 
-HwStatus hw_uart_port_set(const HwUartPort* port)
+int hw_uart_port_set(const HwUartPort* port)
 {
     if (port == NULL)
     {
         g_uart_port = &hw_uart_no_port;
-        return HW_STATUS_OK;
+        return 0;
     }
     if (port->configure == NULL || port->write == NULL)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     g_uart_port = port;
-    return HW_STATUS_OK;
+    return 0;
 }
 
 extern const HwDriver hw_uart_driver;
 
-HwStatus hw_uart_add(const char* name, uint32_t number, uint32_t max_baud)
+int hw_uart_add(const char* name, uint32_t number, uint32_t max_baud)
 {
     size_t length = name != NULL ? strlen(name) : 0U;
     HwUartState* slot = NULL;
@@ -104,7 +104,7 @@ HwStatus hw_uart_add(const char* name, uint32_t number, uint32_t max_baud)
 
     if (length == 0U || length > HW_UART_NAME_MAX)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     for (index = 0U; index < HW_UART_MAX; ++index)
     {
@@ -112,7 +112,7 @@ HwStatus hw_uart_add(const char* name, uint32_t number, uint32_t max_baud)
         if (entry != NULL && (entry->uart == number ||
                               (entry->name_length == length && memcmp(entry->name, name, length) == 0)))
         {
-            return HW_STATUS_BUSY;
+            return -WM_EINUSE;
         }
         if (entry == NULL && free_index == HW_UART_MAX)
         {
@@ -121,12 +121,12 @@ HwStatus hw_uart_add(const char* name, uint32_t number, uint32_t max_baud)
     }
     if (free_index == HW_UART_MAX)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
     slot = (HwUartState*)calloc(1U, sizeof(HwUartState));
     if (slot == NULL)
     {
-        return HW_STATUS_OUT_OF_MEMORY;
+        return -WM_ENOMEM;
     }
     g_uart.uarts[free_index] = slot;
     slot->uart = number;
@@ -134,11 +134,11 @@ HwStatus hw_uart_add(const char* name, uint32_t number, uint32_t max_baud)
     slot->name_length = (uint8_t)length;
     slot->max_baud = max_baud;
     /* A platform with these devices gives programs the uart interface. */
-    if (hw_driver_add(&hw_uart_driver) != HW_STATUS_OK)
+    if (hw_driver_add(&hw_uart_driver) != 0)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
-    return HW_STATUS_OK;
+    return 0;
 }
 
 /* Single producer: only the port's receive path writes head. */
@@ -220,7 +220,7 @@ void hw_uart_poll(void)
     }
 }
 
-HwStatus hw_uart_open(const char* name, uint32_t length, uint32_t baud, uint32_t format, uint32_t* out_id)
+int hw_uart_open(const char* name, uint32_t length, uint32_t baud, uint32_t format, uint32_t* out_id)
 {
     const uint32_t known = HW_UART_PARITY_EVEN | HW_UART_PARITY_ODD | HW_UART_STOP_2 | HW_UART_DATA_7 |
                            HW_UART_FLOW_RTS_CTS;
@@ -229,17 +229,17 @@ HwStatus hw_uart_open(const char* name, uint32_t length, uint32_t baud, uint32_t
 
     if (g_uart_port == &hw_uart_no_port)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     if (baud == 0U || (format & ~known) != 0U ||
         ((format & HW_UART_PARITY_EVEN) != 0U && (format & HW_UART_PARITY_ODD) != 0U))
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     for (index = 0U; index < HW_UART_MAX; ++index)
     {
         HwUartState* uart = g_uart.uarts[index];
-        HwStatus status = HW_STATUS_OK;
+        int status = 0;
         uint32_t actual = 0U;
 
         any |= uart != NULL;
@@ -249,22 +249,22 @@ HwStatus hw_uart_open(const char* name, uint32_t length, uint32_t baud, uint32_t
         }
         if (uart->owner != 0U)
         {
-            return HW_STATUS_BUSY;
+            return -WM_EINUSE;
         }
         if (uart->max_baud != 0U && baud > uart->max_baud)
         {
-            return HW_STATUS_UNSUPPORTED;
+            return -WM_EUNSUPPORTED;
         }
         if (uart->rx == NULL)
         {
             uart->rx = (uint8_t*)malloc(HW_UART_RX_BUFFER);
             if (uart->rx == NULL)
             {
-                return HW_STATUS_OUT_OF_MEMORY;
+                return -WM_ENOMEM;
             }
         }
         status = g_uart_port->configure(g_uart_port->context, uart->uart, baud, format, &actual);
-        if (status != HW_STATUS_OK)
+        if (status != 0)
         {
             return status;
         }
@@ -276,9 +276,9 @@ HwStatus hw_uart_open(const char* name, uint32_t length, uint32_t baud, uint32_t
         uart->send_blocked = 0U;
         uart->owner = hw_host_task_id();
         *out_id = index + 1U;
-        return HW_STATUS_OK;
+        return 0;
     }
-    return any ? HW_STATUS_FILE_NOT_FOUND : HW_STATUS_UNSUPPORTED;
+    return any ? -WM_ENOTFOUND : -WM_EUNSUPPORTED;
 }
 
 void hw_uart_close(uint32_t id)
@@ -319,43 +319,43 @@ uint32_t hw_uart_read(uint32_t id, uint8_t* out, uint32_t max)
     return count;
 }
 
-HwStatus hw_uart_write(uint32_t id, const uint8_t* data, uint32_t size, uint32_t* out_written)
+int hw_uart_write(uint32_t id, const uint8_t* data, uint32_t size, uint32_t* out_written)
 {
     HwUartState* uart = hw_uart_slot(id);
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     *out_written = 0U;
     if (uart == NULL || uart->owner == 0U)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if (g_uart_port == &hw_uart_no_port)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     if (size == 0U)
     {
-        return HW_STATUS_OK;
+        return 0;
     }
     /* Room signalled before this write does not count for it. */
     (void)hw_isr_count_take(&(uart->writable));
     status = g_uart_port->write(g_uart_port->context, uart->uart, data, size, out_written);
-    if (status == HW_STATUS_OK && *out_written > size)
+    if (status == 0 && *out_written > size)
     {
         *out_written = size;
     }
-    uart->send_blocked = status == HW_STATUS_OK && *out_written < size;
+    uart->send_blocked = status == 0 && *out_written < size;
     return status;
 }
 
-HwStatus hw_uart_wait_writable(uint32_t id, uint32_t timeout_ms)
+int hw_uart_wait_writable(uint32_t id, uint32_t timeout_ms)
 {
     HwUartState* uart = hw_uart_slot(id);
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     if (uart == NULL || uart->owner == 0U)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     /* Room that came while the program was busy. */
     if (hw_isr_count_take(&(uart->writable)) != 0U)
@@ -364,31 +364,31 @@ HwStatus hw_uart_wait_writable(uint32_t id, uint32_t timeout_ms)
     }
     if (!uart->send_blocked)
     {
-        return HW_STATUS_OK;
+        return 0;
     }
     if (timeout_ms == 0U)
     {
-        return HW_STATUS_QUEUE_FULL;
+        return -WM_EFULL;
     }
     status = hw_host_signal_wait(hw_driver_signal_key(&hw_uart_driver, id), timeout_ms);
-    return status == HW_STATUS_OK ? HW_STATUS_PENDING : status;
+    return status == 0 ? -WM_EINPROGRESS : status;
 }
 
-HwStatus hw_uart_get(uint32_t id, uint32_t property, uint32_t* out_value)
+int hw_uart_get(uint32_t id, uint32_t property, uint32_t* out_value)
 {
     HwUartState* uart = hw_uart_slot(id);
 
     if (uart == NULL || uart->owner == 0U)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     switch (property)
     {
-        case HW_UART_PROP_BAUD: *out_value = uart->baud; return HW_STATUS_OK;
-        case HW_UART_PROP_AVAILABLE: *out_value = hw_uart_available(uart); return HW_STATUS_OK;
+        case HW_UART_PROP_BAUD: *out_value = uart->baud; return 0;
+        case HW_UART_PROP_AVAILABLE: *out_value = hw_uart_available(uart); return 0;
         /* Errors and lost bytes since the last time a program asked. */
-        case HW_UART_PROP_ERRORS: *out_value = hw_isr_count_take(&(uart->errors)); return HW_STATUS_OK;
-        default: return HW_STATUS_UNSUPPORTED;
+        case HW_UART_PROP_ERRORS: *out_value = hw_isr_count_take(&(uart->errors)); return 0;
+        default: return -WM_EUNSUPPORTED;
     }
 }
 
@@ -475,7 +475,7 @@ static void hw_uart_restore(HwSystemStream* stream)
         uint32_t actual = 0U;
         uint32_t id = 0U;
         uint32_t index = 0U;
-        HwStatus status = HW_STATUS_OK;
+        int status = 0;
 
         for (index = 0U; index < HW_UART_MAX && hw_host_system_ok(stream); ++index)
         {
@@ -492,7 +492,7 @@ static void hw_uart_restore(HwSystemStream* stream)
         }
         if (uart != NULL && (uart->owner != 0U || owner == 0U))
         {
-            hw_host_system_fail(stream, HW_STATUS_INVALID_ARGUMENT);
+            hw_host_system_fail(stream, -WM_EINVAL);
             return;
         }
         if (uart != NULL && (g_uart_port != &hw_uart_no_port) && uart->rx == NULL)
@@ -500,14 +500,14 @@ static void hw_uart_restore(HwSystemStream* stream)
             uart->rx = (uint8_t*)malloc(HW_UART_RX_BUFFER);
             if (uart->rx == NULL)
             {
-                hw_host_system_fail(stream, HW_STATUS_OUT_OF_MEMORY);
+                hw_host_system_fail(stream, -WM_ENOMEM);
                 return;
             }
         }
         status = uart != NULL && (g_uart_port != &hw_uart_no_port)
             ? g_uart_port->configure(g_uart_port->context, uart->uart, baud, format, &actual)
-            : HW_STATUS_FILE_NOT_FOUND;
-        if (status == HW_STATUS_OK)
+            : -WM_ENOTFOUND;
+        if (status == 0)
         {
             /* The bytes it had not read, first in its buffer. */
             hw_isr_count_store(&(uart->tail), 0U);
@@ -520,12 +520,12 @@ static void hw_uart_restore(HwSystemStream* stream)
             uart->baud = actual != 0U ? actual : baud;
             uart->format = format;
             uart->owner = owner;
-            hw_host_system_device(stream, &hw_uart_driver, old_id, id, NULL);
+            hw_host_system_device(stream, &hw_uart_driver, old_id, id, 0U);
             continue;
         }
         hw_host_system_skip(stream, unread);
         hw_host_system_device(stream, &hw_uart_driver, old_id, 0U,
-                         uart != NULL && (g_uart_port != &hw_uart_no_port) ? "a device it held cannot be set up" : NULL);
+                         uart != NULL && (g_uart_port != &hw_uart_no_port) ? HW_REASON_DEVICE_NOT_SET_UP : 0U);
     }
 }
 #endif
@@ -540,7 +540,7 @@ typedef struct HwAbiUartOpen
     uint32_t format;
 } HwAbiUartOpen;
 
-static HwStatus hw_uart_call_opener(const char* name, uint32_t length, void* context, uint32_t* out_id)
+static int hw_uart_call_opener(const char* name, uint32_t length, void* context, uint32_t* out_id)
 {
     const HwAbiUartOpen* open = (const HwAbiUartOpen*)context;
     return hw_uart_open(name, length, open->baud, open->format, out_id);
@@ -569,7 +569,7 @@ static HW_HOST_FUNCTION(hw_uart_call_read)
     int found = hw_driver_handle_get(&hw_uart_driver, handle, &id);
     HwGuestBuffer buffer;
     uint32_t count = 0U;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     HW_ABI_UNUSED();
 
     if (!found)
@@ -581,7 +581,7 @@ static HW_HOST_FUNCTION(hw_uart_call_read)
         HW_HOST_RETURN(-WR_EFAULT);
     }
     status = hw_host_buffer_open(&buffer, buffer_address, max, HW_GUEST_OUT);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         HW_HOST_RETURN(HW_GUEST_BUFFER_ERROR(status));
     }
@@ -600,7 +600,7 @@ static HW_HOST_FUNCTION(hw_uart_call_write)
     int found = hw_driver_handle_get(&hw_uart_driver, handle, &id);
     HwGuestBuffer data;
     uint32_t written = 0U;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     HW_ABI_UNUSED();
 
     if (!found)
@@ -612,14 +612,14 @@ static HW_HOST_FUNCTION(hw_uart_call_write)
         HW_HOST_RETURN(-WR_EFAULT);
     }
     status = hw_host_buffer_open(&data, data_address, length, HW_GUEST_IN);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         HW_HOST_RETURN(HW_GUEST_BUFFER_ERROR(status));
     }
     /* The port takes the bytes during this call. */
     status = hw_uart_write(id, data.data, length, &written);
     hw_host_buffer_drop(&data);
-    HW_HOST_RETURN(status == HW_STATUS_OK ? (int32_t)written : hw_abi_error(status));
+    HW_HOST_RETURN(status == 0 ? (int32_t)written : hw_abi_error(status));
 }
 
 static HW_HOST_FUNCTION(hw_uart_call_wait_writable)
@@ -629,14 +629,14 @@ static HW_HOST_FUNCTION(hw_uart_call_wait_writable)
     HW_HOST_ARG(uint32_t, timeout_ms);
     uint32_t id = 0U;
     int found = hw_driver_handle_get(&hw_uart_driver, handle, &id);
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     HW_ABI_UNUSED();
 
     if (!found)
     {
         HW_HOST_RETURN(-WR_EBADH);
     }
-    if (hw_host_guest_begin((uint32_t*)raw_return) != HW_STATUS_OK)
+    if (hw_host_guest_begin((uint32_t*)raw_return) != 0)
     {
         HW_HOST_RETURN(-WR_EFAULT);
     }
@@ -661,7 +661,7 @@ static HW_HOST_FUNCTION(hw_uart_call_get)
     }
     {
         /* The call fills value: it must happen before value is read. */
-        HwStatus status = hw_uart_get(id, property, &value);
+        int status = hw_uart_get(id, property, &value);
         HW_HOST_RETURN(hw_driver_property(status, value));
     }
 }
@@ -692,18 +692,18 @@ const HwDriver hw_uart_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static WmResult hw_uart_port_attach(const WmPart* part)
+static int hw_uart_port_attach(const WmPart* part)
 {
     return hw_part_result(hw_uart_port_set((const HwUartPort*)part));
 }
 
-static WmResult hw_uart_port_detach(const WmPart* part)
+static int hw_uart_port_detach(const WmPart* part)
 {
     (void)part;
     return hw_part_result(hw_uart_port_set(NULL));
 }
 
-static WmResult hw_uart_part_attach(const WmPart* part)
+static int hw_uart_part_attach(const WmPart* part)
 {
     const HwUart* p = (const HwUart*)part;
     return hw_part_result(hw_uart_add(p->name, p->number, p->max_baud));

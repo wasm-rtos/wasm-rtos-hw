@@ -131,24 +131,25 @@ int hw_driver_handle_get(const HwDriver* driver, int32_t handle, uint32_t* out_i
  * when it is busy). The object is closed again when no handle is left.
  */
 int32_t hw_driver_open(const HwDriver* driver, uint32_t name_address, uint32_t name_length,
-                       HwStatus (*opener)(const char* name, uint32_t length, void* context, uint32_t* out_id),
+                       int (*opener)(const char* name, uint32_t length, void* context, uint32_t* out_id),
                        void* context);
 /*
  * A driver's restore says what became of each device it saved: the device
  * saved as old_id is new_id now, or 0 when it is gone or cannot be set up
- * again (reason, or NULL for "a device it held is gone"). A task holding a
+ * again (reason, one of hw_reasons.def, or 0 for the kernel's "a device it
+ * held is gone"). A task holding a
  * device that is gone is not restored.
  */
 void hw_host_system_device(HwSystemStream* stream, const HwDriver* driver, uint32_t old_id, uint32_t new_id,
-                           const char* reason);
+                           uint32_t reason);
 /* The id a saved device has now; 0 and why when it is gone. */
 uint32_t hw_host_system_device_id(HwSystemStream* stream, const HwDriver* driver, uint32_t old_id,
-                                  const char** out_reason);
+                                  uint32_t* out_reason);
 
 /* ---- In the library ---------------------------------------------------------------- */
 
 /* A property value for a program (31 bits), or the ABI error for status. */
-int32_t hw_driver_property(HwStatus status, uint32_t value);
+int32_t hw_driver_property(int status, uint32_t value);
 /*
  * An optional object name from the program's memory, copied into storage
  * (HW_ABI_NAME_MAX bytes): (0, 0) means none and leaves *out_name NULL; 0
@@ -157,12 +158,12 @@ int32_t hw_driver_property(HwStatus status, uint32_t value);
 #define HW_ABI_NAME_MAX 32U
 int32_t hw_abi_read_name(uint32_t address, uint32_t length, char* storage, const char** out_name);
 
-/* The ABI error (negative) for a status; 0 for HW_STATUS_OK. */
-int32_t hw_abi_error(HwStatus status);
+/* The ABI error (negative) for a status; 0 for 0. */
+int32_t hw_abi_error(int status);
 /* Whether length bytes are UTF-8. */
 int hw_abi_utf8_valid(const uint8_t* text, uint32_t length);
 /* The ABI error for a buffer that did not open: no memory for its copy, or a bad range. */
-#define HW_GUEST_BUFFER_ERROR(STATUS) ((STATUS) == HW_STATUS_OUT_OF_MEMORY ? -WR_ENOMEM : -WR_EFAULT)
+#define HW_GUEST_BUFFER_ERROR(STATUS) ((STATUS) == -WM_ENOMEM ? -WR_ENOMEM : -WR_EFAULT)
 /* The key of a driver's object for hw_host_signal_wait; distinct from the operating system's own keys below 0x80 << 24. */
 #define HW_SIGNAL_KEY(type, id) (((uint32_t)(type) << 24) | ((id) & 0x00FFFFFFU))
 
@@ -200,7 +201,7 @@ int hw_signature(const char* signature, uint8_t params[16], uint32_t* out_param_
  * function once and kept until hw_drivers_shutdown. Any other import, and
  * a device call no driver has, is left unbound (calling it traps).
  */
-WmResult hw_driver_resolve(void* context, const char* module, uint32_t module_length, const char* name,
+int hw_driver_resolve(void* context, const char* module, uint32_t module_length, const char* name,
                            uint32_t name_length, uint8_t kind, WmExtern* out);
 
 /* What a call may leave unused. */

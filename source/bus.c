@@ -21,7 +21,7 @@ static struct
     void* context;
 } g_bus_trace;
 
-HwStatus hw_bus_add(const HwBusKind* kind, const char* name, uint32_t bus, uint32_t frequency_hz)
+int hw_bus_add(const HwBusKind* kind, const char* name, uint32_t bus, uint32_t frequency_hz)
 {
     size_t length = name != NULL ? strlen(name) : 0U;
     HwBus** buses = kind->buses;
@@ -31,7 +31,7 @@ HwStatus hw_bus_add(const HwBusKind* kind, const char* name, uint32_t bus, uint3
 
     if (length == 0U || length > HW_BUS_NAME_MAX)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     for (index = 0U; index < kind->max; ++index)
     {
@@ -39,7 +39,7 @@ HwStatus hw_bus_add(const HwBusKind* kind, const char* name, uint32_t bus, uint3
             (buses[index]->bus == bus ||
              (buses[index]->name_length == length && memcmp(buses[index]->name, name, length) == 0)))
         {
-            return HW_STATUS_BUSY;
+            return -WM_EINUSE;
         }
         if (buses[index] == NULL && free_index == kind->max)
         {
@@ -48,12 +48,12 @@ HwStatus hw_bus_add(const HwBusKind* kind, const char* name, uint32_t bus, uint3
     }
     if (free_index == kind->max)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
     slot = (HwBus*)calloc(1U, kind->bus_size);
     if (slot == NULL)
     {
-        return HW_STATUS_OUT_OF_MEMORY;
+        return -WM_ENOMEM;
     }
     slot->kind = kind;
     slot->ops = (uint8_t*)slot + kind->ops_offset;
@@ -63,11 +63,11 @@ HwStatus hw_bus_add(const HwBusKind* kind, const char* name, uint32_t bus, uint3
     slot->frequency_hz = frequency_hz;
     buses[free_index] = slot;
     g_kinds[kind->kind] = kind;
-    return HW_STATUS_OK;
+    return 0;
 }
 
-/* The bus called name; HW_STATUS_UNSUPPORTED when there are no buses at all. */
-HwStatus hw_bus_find(const HwBusKind* kind, const char* name, uint32_t length, HwBus** out_bus)
+/* The bus called name; -WM_EUNSUPPORTED when there are no buses at all. */
+int hw_bus_find(const HwBusKind* kind, const char* name, uint32_t length, HwBus** out_bus)
 {
     uint8_t any = 0U;
     uint32_t index = 0U;
@@ -79,10 +79,10 @@ HwStatus hw_bus_find(const HwBusKind* kind, const char* name, uint32_t length, H
         if (bus != NULL && bus->name_length == length && memcmp(bus->name, name, length) == 0)
         {
             *out_bus = bus;
-            return HW_STATUS_OK;
+            return 0;
         }
     }
-    return any ? HW_STATUS_FILE_NOT_FOUND : HW_STATUS_UNSUPPORTED;
+    return any ? -WM_ENOTFOUND : -WM_EUNSUPPORTED;
 }
 
 static HwBusDevice* hw_bus_slot(const HwBusKind* kind, uint32_t index)
@@ -118,24 +118,24 @@ void hw_bus_trace_set(HwBusTraceFunction function, void* context)
     g_bus_trace.context = function != NULL ? context : NULL;
 }
 
-static WmResult hw_bus_tracer_attach(const WmPart* part)
+static int hw_bus_tracer_attach(const WmPart* part)
 {
     const HwBusTracer* tracer = (const HwBusTracer*)part;
     hw_bus_trace_set(tracer->function, tracer->context);
-    return NULL;
+    return 0;
 }
 
-static WmResult hw_bus_tracer_detach(const WmPart* part)
+static int hw_bus_tracer_detach(const WmPart* part)
 {
     (void)part;
     hw_bus_trace_set(NULL, NULL);
-    return NULL;
+    return 0;
 }
 
 const WmPartKind hw_bus_tracer = {"bus tracer", hw_bus_tracer_attach, hw_bus_tracer_detach};
 
 /* A finished transaction, to the trace. */
-static void hw_bus_report(const HwBus* bus, HwStatus status)
+static void hw_bus_report(const HwBus* bus, int status)
 {
     HwBusTrace trace;
 
@@ -157,7 +157,7 @@ static void hw_bus_report(const HwBus* bus, HwStatus status)
 /* Hand a finished background transfer to its program: chip select up, trace, wake. */
 static void hw_bus_deliver(HwBus* bus)
 {
-    HwStatus status = bus->result;
+    int status = bus->result;
 
     bus->busy = 0U;
     if (bus->cs != 0U)
@@ -173,12 +173,12 @@ static void hw_bus_deliver(HwBus* bus)
  * Start a transaction on a bus: wait out another program's transfer, let
  * the port run it on the library's copy of the ops, and either finish here
  * or, when wait allows, leave the calling program waiting
- * (HW_STATUS_PENDING).
+ * (-WM_EINPROGRESS).
  */
-HwStatus hw_bus_start(HwBus* bus, uint32_t device, uint32_t frequency_hz, uint32_t mode, uint32_t cs,
+int hw_bus_start(HwBus* bus, uint32_t device, uint32_t frequency_hz, uint32_t mode, uint32_t cs,
                       const void* ops, uint32_t count, uint8_t wait)
 {
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     if (bus->busy)
     {
@@ -201,16 +201,16 @@ HwStatus hw_bus_start(HwBus* bus, uint32_t device, uint32_t frequency_hz, uint32
     {
         status = hw_gpio_set(cs, 0U);
     }
-    if (status == HW_STATUS_OK)
+    if (status == 0)
     {
         status = bus->kind->run(bus);
     }
-    if (status == HW_STATUS_PENDING)
+    if (status == -WM_EINPROGRESS)
     {
         bus->busy = 1U;
-        if (wait && hw_host_transfer_wait_begin() == HW_STATUS_OK)
+        if (wait && hw_host_transfer_wait_begin() == 0)
         {
-            return HW_STATUS_PENDING;
+            return -WM_EINPROGRESS;
         }
         /* Nobody to wait (a call from the host), or needed now: finish here. */
         hw_bus_finish(bus);
@@ -237,13 +237,13 @@ void hw_bus_finish(HwBus* bus)
         /* A port that did not report even now has failed the transfer. */
         if (!hw_isr_flag_take(&(bus->done)))
         {
-            bus->result = HW_STATUS_BUS_ERROR;
+            bus->result = -WM_EBUS;
         }
     }
     hw_bus_deliver(bus);
 }
 
-void hw_bus_complete(uint32_t kind, uint32_t number, HwStatus status)
+void hw_bus_complete(uint32_t kind, uint32_t number, int status)
 {
     HwBus* bus = hw_bus_by_number(kind, number);
 
@@ -319,13 +319,13 @@ void hw_bus_shutdown(const HwBusKind* kind)
  * ------------------------------------------------------------------------ */
 
 /* A device a program opened (status, id) as its handle; the device closes again when no handle is left for it. */
-int32_t hw_bus_handle(const HwBusKind* kind, HwStatus status, uint32_t id)
+int32_t hw_bus_handle(const HwBusKind* kind, int status, uint32_t id)
 {
     int32_t handle = 0;
 
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
-        return status == HW_STATUS_BUSY ? -WR_EINUSE : hw_abi_error(status);
+        return status == -WM_EINUSE ? -WR_EINUSE : hw_abi_error(status);
     }
     handle = hw_driver_handle_new(kind->driver, id);
     if (handle < 0)
@@ -340,7 +340,7 @@ int32_t hw_bus_guest_data(HwBusBuffers* buffers, uint32_t address, uint32_t leng
                           uint8_t** out_data)
 {
     HwGuestBuffer* buffer = &buffers->items[buffers->count];
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     *out_data = NULL;
     if (length == 0U)
@@ -348,7 +348,7 @@ int32_t hw_bus_guest_data(HwBusBuffers* buffers, uint32_t address, uint32_t leng
         return 0;
     }
     status = hw_host_buffer_open(buffer, address, length, access);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         return HW_GUEST_BUFFER_ERROR(status);
     }
@@ -367,15 +367,15 @@ static void hw_bus_buffers_drop(HwBusBuffers* buffers)
 
 /*
  * The transaction is over (status), or the port goes on in the background
- * (HW_STATUS_PENDING): then copies of the program's buffers wait in the
+ * (-WM_EINPROGRESS): then copies of the program's buffers wait in the
  * bus until the end writes them back.
  */
-static void hw_bus_buffers_end(const HwBusKind* kind, HwBusBuffers* buffers, HwStatus status)
+static void hw_bus_buffers_end(const HwBusKind* kind, HwBusBuffers* buffers, int status)
 {
     uint32_t task_id = hw_host_task_id();
     uint32_t index = 0U;
 
-    for (index = 0U; status == HW_STATUS_PENDING && index < kind->max; ++index)
+    for (index = 0U; status == -WM_EINPROGRESS && index < kind->max; ++index)
     {
         HwBus* bus = kind->buses[index];
         if (bus != NULL && bus->busy && bus->task_id == task_id)
@@ -398,29 +398,29 @@ static void hw_bus_buffers_end(const HwBusKind* kind, HwBusBuffers* buffers, HwS
  * transfer on the bus ends first), then run. A port working in the
  * background leaves the program waiting; the end writes the result.
  */
-WmResult hw_bus_call_transaction(const HwBusKind* kind, int32_t handle, uint32_t ops_address, uint32_t count,
+int hw_bus_call_transaction(const HwBusKind* kind, int32_t handle, uint32_t ops_address, uint32_t count,
                                  int32_t* raw_return)
 {
     HwBusBuffers buffers = { { { 0 } }, 0U };
     HwBusDevice* device = NULL;
     uint32_t id = 0U;
     uint32_t index = 0U;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     if (!hw_driver_handle_get(kind->driver, handle, &id) || (device = hw_bus_device(kind, id)) == NULL)
     {
         *raw_return = -WR_EBADH;
-        return NULL;
+        return 0;
     }
     if (count > HW_BUS_MAX_OPS)
     {
         *raw_return = -WR_ELIMIT;
-        return NULL;
+        return 0;
     }
-    if (count > 0U && hw_host_guest_check(ops_address, count * kind->op_record) != HW_STATUS_OK)
+    if (count > 0U && hw_host_guest_check(ops_address, count * kind->op_record) != 0)
     {
         *raw_return = -WR_EFAULT;
-        return NULL;
+        return 0;
     }
     hw_bus_finish(device->bus);
     for (index = 0U; index < count; ++index)
@@ -434,14 +434,14 @@ WmResult hw_bus_call_transaction(const HwBusKind* kind, int32_t handle, uint32_t
         {
             hw_bus_buffers_drop(&buffers);
             *raw_return = result;
-            return NULL;
+            return 0;
         }
     }
-    if (hw_host_guest_begin((uint32_t*)raw_return) != HW_STATUS_OK)
+    if (hw_host_guest_begin((uint32_t*)raw_return) != 0)
     {
         hw_bus_buffers_drop(&buffers);
         *raw_return = -WR_EFAULT;
-        return NULL;
+        return 0;
     }
     status = kind->transaction(id, device->bus->ops, count);
     hw_bus_buffers_end(kind, &buffers, status);
@@ -467,7 +467,7 @@ void hw_bus_save(HwSystemStream* stream, const HwBusKind* kind)
     {
         if (kind->buses[index] != NULL && kind->buses[index]->busy)
         {
-            hw_host_system_refuse(stream, HW_STATUS_BUSY, "a bus transfer is on its way: try after the next slice");
+            HW_REFUSE(stream, TRANSFER_ON_ITS_WAY);
             return;
         }
     }
@@ -503,7 +503,7 @@ void hw_bus_restore(HwSystemStream* stream, const HwBusKind* kind)
         uint32_t length = hw_host_system_get_bytes(stream, name, sizeof(name));
         HwBus* bus = NULL;
         HwBusDevice* device = id != 0U ? hw_bus_slot(kind, id - 1U) : NULL;
-        const char* gone = NULL;
+        uint32_t gone = 0U;
 
         if (!hw_host_system_ok(stream))
         {
@@ -511,10 +511,10 @@ void hw_bus_restore(HwSystemStream* stream, const HwBusKind* kind)
         }
         if (device == NULL || owner == 0U || device->owner != 0U)
         {
-            hw_host_system_fail(stream, HW_STATUS_INVALID_ARGUMENT);
+            hw_host_system_fail(stream, -WM_EINVAL);
             return;
         }
-        if (hw_bus_find(kind, name, length, &bus) != HW_STATUS_OK)
+        if (hw_bus_find(kind, name, length, &bus) != 0)
         {
             bus = NULL;
         }
@@ -530,7 +530,7 @@ void hw_bus_restore(HwSystemStream* stream, const HwBusKind* kind)
         }
         device->bus = bus;
         device->owner = owner;
-        hw_host_system_device(stream, kind->driver, id, id, NULL);
+        hw_host_system_device(stream, kind->driver, id, id, 0U);
     }
 }
 #endif

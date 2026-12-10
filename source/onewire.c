@@ -74,38 +74,38 @@ static void hw_onewire_rom_bytes(uint64_t rom, uint8_t bytes[8])
     }
 }
 
-HwStatus hw_onewire_port_set(const HwOneWirePort* port)
+int hw_onewire_port_set(const HwOneWirePort* port)
 {
     if (port == NULL)
     {
         g_onewire_port = &hw_onewire_no_port;
-        return HW_STATUS_OK;
+        return 0;
     }
     if (port->transaction == NULL)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     g_onewire_port = port;
-    return HW_STATUS_OK;
+    return 0;
 }
 
 extern const HwDriver hw_onewire_driver;
 
-HwStatus hw_onewire_add_bus(const char* name, uint32_t bus)
+int hw_onewire_add_bus(const char* name, uint32_t bus)
 {
     /* The speed is the standard one; the field only matters to the other kinds. */
-    HwStatus status = hw_bus_add(&hw_onewire_kind, name, bus, 0U);
+    int status = hw_bus_add(&hw_onewire_kind, name, bus, 0U);
 
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         return status;
     }
     /* A platform with these devices gives programs the onewire interface. */
-    if (hw_driver_add(&hw_onewire_driver) != HW_STATUS_OK)
+    if (hw_driver_add(&hw_onewire_driver) != 0)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
-    return HW_STATUS_OK;
+    return 0;
 }
 
 uint32_t hw_onewire_get_owner(uint32_t bus, uint64_t rom)
@@ -129,27 +129,27 @@ static uint32_t hw_onewire_holder(const HwBus* bus)
     return hw_onewire_get_owner(bus->bus, HW_ONEWIRE_WHOLE_BUS);
 }
 
-HwStatus hw_onewire_open(const char* bus_name, uint32_t length, uint64_t rom, uint32_t* out_id)
+int hw_onewire_open(const char* bus_name, uint32_t length, uint64_t rom, uint32_t* out_id)
 {
     HwBus* bus = NULL;
     HwOneWireDevice* slot = NULL;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     uint8_t bytes[8];
     uint32_t index = 0U;
 
     if (g_onewire_port == &hw_onewire_no_port)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     status = hw_bus_find(&hw_onewire_kind, bus_name, length, &bus);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         return status;
     }
     hw_onewire_rom_bytes(rom, bytes);
     if (rom != HW_ONEWIRE_WHOLE_BUS && hw_onewire_crc8(bytes, 7U) != bytes[7])
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     /* The whole bus excludes every device on it, and the other way round. */
     for (index = 0U; index < HW_ONEWIRE_MAX_DEVICES; ++index)
@@ -158,7 +158,7 @@ HwStatus hw_onewire_open(const char* bus_name, uint32_t length, uint64_t rom, ui
         if (device->on.owner != 0U && device->on.bus == bus &&
             (device->rom == rom || device->rom == HW_ONEWIRE_WHOLE_BUS || rom == HW_ONEWIRE_WHOLE_BUS))
         {
-            return HW_STATUS_BUSY;
+            return -WM_EINUSE;
         }
         if (device->on.owner == 0U && slot == NULL)
         {
@@ -167,17 +167,17 @@ HwStatus hw_onewire_open(const char* bus_name, uint32_t length, uint64_t rom, ui
     }
     if (slot == NULL)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
     slot->on.bus = bus;
     slot->rom = rom;
     slot->on.owner = hw_host_task_id();
     *out_id = (uint32_t)(slot - g_onewire.devices + 1);
-    return HW_STATUS_OK;
+    return 0;
 }
 
 /* Ops on a bus, done when this returns (a search, a pull-up to end). */
-static HwStatus hw_onewire_now(HwBus* bus, const HwOneWireOp* ops, uint32_t count)
+static int hw_onewire_now(HwBus* bus, const HwOneWireOp* ops, uint32_t count)
 {
     ((HwOneWireBusState*)bus)->powered = 0U;
     return hw_bus_start(bus, 0U, 0U, 0U, 0U, ops, count, 0U);
@@ -201,22 +201,22 @@ void hw_onewire_close(uint32_t id)
     }
 }
 
-HwStatus hw_onewire_transaction(uint32_t id, const HwOneWireOp* ops, uint32_t count)
+int hw_onewire_transaction(uint32_t id, const HwOneWireOp* ops, uint32_t count)
 {
     HwOneWireDevice* device = (HwOneWireDevice*)hw_bus_device(&hw_onewire_kind, id);
     HwOneWireOp all[HW_BUS_MAX_OPS + 2U];
     uint32_t first = 0U;
     uint32_t index = 0U;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     HwOneWireBusState* bus = NULL;
 
     if (device == NULL || count > HW_BUS_MAX_OPS)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if (g_onewire_port == &hw_onewire_no_port)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     for (index = 0U; index < count; ++index)
     {
@@ -229,7 +229,7 @@ HwStatus hw_onewire_transaction(uint32_t id, const HwOneWireOp* ops, uint32_t co
             (op->kind == HW_ONEWIRE_POWER &&
              (!after_write || op->length > HW_ONEWIRE_MAX_POWER_MS || (op->length == 0U && index + 1U != count))))
         {
-            return HW_STATUS_INVALID_ARGUMENT;
+            return -WM_EINVAL;
         }
     }
 
@@ -257,7 +257,7 @@ HwStatus hw_onewire_transaction(uint32_t id, const HwOneWireOp* ops, uint32_t co
     }
     bus->powered = count > 0U && ops[count - 1U].kind == HW_ONEWIRE_POWER && ops[count - 1U].length == 0U;
     status = hw_bus_start(&bus->bus, 0U, 0U, 0U, 0U, all, first + count, 1U);
-    if (status != HW_STATUS_OK && status != HW_STATUS_PENDING)
+    if (status != 0 && status != -WM_EINPROGRESS)
     {
         bus->powered = 0U;
     }
@@ -265,11 +265,11 @@ HwStatus hw_onewire_transaction(uint32_t id, const HwOneWireOp* ops, uint32_t co
 }
 
 /* One step of a search: the bit, its complement and the direction taken. */
-static HwStatus hw_onewire_triplet(HwBus* bus, uint8_t direction, uint8_t* out_bits)
+static int hw_onewire_triplet(HwBus* bus, uint8_t direction, uint8_t* out_bits)
 {
     HwOneWireOp op;
     uint8_t bits = 0U;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     if (g_onewire_port->triplet != NULL)
     {
@@ -279,7 +279,7 @@ static HwStatus hw_onewire_triplet(HwBus* bus, uint8_t direction, uint8_t* out_b
     op.data = &bits;
     op.length = 2U;
     status = hw_onewire_now(bus, &op, 1U);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         return status;
     }
@@ -300,7 +300,7 @@ static HwStatus hw_onewire_triplet(HwBus* bus, uint8_t direction, uint8_t* out_b
     return status;
 }
 
-HwStatus hw_onewire_search(const char* bus_name, uint32_t length, HwOneWireSearch* state, uint32_t flags,
+int hw_onewire_search(const char* bus_name, uint32_t length, HwOneWireSearch* state, uint32_t flags,
                            uint8_t* out_found)
 {
     static const uint8_t commands[2] = { HW_ONEWIRE_SEARCH_ROM, HW_ONEWIRE_ALARM_SEARCH };
@@ -310,32 +310,32 @@ HwStatus hw_onewire_search(const char* bus_name, uint32_t length, HwOneWireSearc
     uint32_t holder = 0U;
     uint32_t bit = 0U;
     uint32_t last_zero = 0U;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     *out_found = 0U;
     if (g_onewire_port == &hw_onewire_no_port)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     status = hw_bus_find(&hw_onewire_kind, bus_name, length, &bus);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         return status;
     }
     if ((flags & ~HW_ONEWIRE_SEARCH_ALARM) != 0U || state->discrepancy > 64U)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     /* A program holding the bus is in the middle of its own commands. */
     holder = hw_onewire_holder(bus);
     if (holder != 0U && holder != hw_host_task_id())
     {
-        return HW_STATUS_BUSY;
+        return -WM_EINUSE;
     }
     if (state->done)
     {
         memset(state, 0, sizeof(*state));
-        return HW_STATUS_OK;
+        return 0;
     }
 
     ops[0].kind = HW_ONEWIRE_RESET;
@@ -345,13 +345,13 @@ HwStatus hw_onewire_search(const char* bus_name, uint32_t length, HwOneWireSearc
     ops[1].data = (uint8_t*)&commands[(flags & HW_ONEWIRE_SEARCH_ALARM) != 0U ? 1 : 0];
     ops[1].length = 1U;
     status = hw_onewire_now(bus, ops, 2U);
-    if (status == HW_STATUS_NACK)
+    if (status == -WM_ENACK)
     {
         /* No device on the bus. */
         memset(state, 0, sizeof(*state));
-        return HW_STATUS_OK;
+        return 0;
     }
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         return status;
     }
@@ -366,7 +366,7 @@ HwStatus hw_onewire_search(const char* bus_name, uint32_t length, HwOneWireSearc
         uint8_t bits = 0U;
 
         status = hw_onewire_triplet(bus, direction, &bits);
-        if (status != HW_STATUS_OK)
+        if (status != 0)
         {
             return status;
         }
@@ -374,7 +374,7 @@ HwStatus hw_onewire_search(const char* bus_name, uint32_t length, HwOneWireSearc
         {
             /* Every device fell silent: they left the bus. */
             memset(state, 0, sizeof(*state));
-            return HW_STATUS_OK;
+            return 0;
         }
         if ((bits & 3U) == 0U && (bits & 4U) == 0U)
         {
@@ -385,7 +385,7 @@ HwStatus hw_onewire_search(const char* bus_name, uint32_t length, HwOneWireSearc
     /* Noise on the line shows as a code that fails its CRC (or the family 0 no device has). */
     if (hw_onewire_crc8(rom, 7U) != rom[7] || rom[0] == 0U)
     {
-        return HW_STATUS_BUS_ERROR;
+        return -WM_EBUS;
     }
     state->rom = 0U;
     for (bit = 0U; bit < 8U; ++bit)
@@ -395,7 +395,7 @@ HwStatus hw_onewire_search(const char* bus_name, uint32_t length, HwOneWireSearc
     state->discrepancy = last_zero;
     state->done = last_zero == 0U;
     *out_found = 1U;
-    return HW_STATUS_OK;
+    return 0;
 }
 
 void hw_onewire_shutdown(void)
@@ -407,7 +407,7 @@ void hw_onewire_shutdown(void)
 
 /* ---- What bus.c asks of the kind ------------------------------------------- */
 
-static HwStatus hw_onewire_run(HwBus* bus)
+static int hw_onewire_run(HwBus* bus)
 {
     return g_onewire_port->transaction(g_onewire_port->context, bus->bus, ((HwOneWireBusState*)bus)->ops, bus->count);
 }
@@ -443,7 +443,7 @@ static int32_t hw_onewire_read_op(const uint8_t* record, HwBusBuffers* buffers, 
                              &op->data);
 }
 
-static HwStatus hw_onewire_run_ops(uint32_t id, const void* ops, uint32_t count)
+static int hw_onewire_run_ops(uint32_t id, const void* ops, uint32_t count)
 {
     return hw_onewire_transaction(id, (const HwOneWireOp*)ops, count);
 }
@@ -456,7 +456,7 @@ static void hw_onewire_save_device(HwSystemStream* stream, const HwBusDevice* de
 
 /* A strong pull-up left on is off after the sleep: what it powered lost its power too. */
 static uint8_t hw_onewire_restore_device(HwSystemStream* stream, HwBusDevice* device, const HwBus* bus,
-                                         const char** gone)
+                                         uint32_t* gone)
 {
     (void)gone;
     ((HwOneWireDevice*)device)->rom = hw_host_system_get64(stream);
@@ -499,7 +499,7 @@ static HW_HOST_FUNCTION(hw_onewire_call_open)
     char bus_storage[HW_ABI_NAME_MAX];
     uint32_t id = 0U;
     int32_t handle = 0;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     HW_ABI_UNUSED();
 
     handle = hw_abi_read_name(bus_address, bus_length, bus_storage, &bus);
@@ -540,7 +540,7 @@ static HW_HOST_FUNCTION(hw_onewire_call_search)
     HwOneWireSearch state;
     uint8_t found = 0U;
     int32_t result = 0;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     HW_ABI_UNUSED();
 
     result = hw_abi_read_name(bus_address, bus_length, bus_storage, &bus);
@@ -552,7 +552,7 @@ static HW_HOST_FUNCTION(hw_onewire_call_search)
     {
         HW_HOST_RETURN(-WR_EINVAL);
     }
-    if (hw_host_guest_read(state_address, memory, sizeof(memory)) != HW_STATUS_OK)
+    if (hw_host_guest_read(state_address, memory, sizeof(memory)) != 0)
     {
         HW_HOST_RETURN(-WR_EFAULT);
     }
@@ -560,9 +560,9 @@ static HW_HOST_FUNCTION(hw_onewire_call_search)
     state.discrepancy = HW_HOST_READ32(memory + 8U);
     state.done = HW_HOST_READ32(memory + 12U);
     status = hw_onewire_search(bus, bus_length, &state, flags, &found);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
-        HW_HOST_RETURN(status == HW_STATUS_BUSY ? -WR_EINUSE : hw_abi_error(status));
+        HW_HOST_RETURN(status == -WM_EINUSE ? -WR_EINUSE : hw_abi_error(status));
     }
     HW_HOST_WRITE64(memory, state.rom);
     HW_HOST_WRITE32(memory + 8U, state.discrepancy);
@@ -617,18 +617,18 @@ const HwDriver hw_onewire_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static WmResult hw_onewire_port_attach(const WmPart* part)
+static int hw_onewire_port_attach(const WmPart* part)
 {
     return hw_part_result(hw_onewire_port_set((const HwOneWirePort*)part));
 }
 
-static WmResult hw_onewire_port_detach(const WmPart* part)
+static int hw_onewire_port_detach(const WmPart* part)
 {
     (void)part;
     return hw_part_result(hw_onewire_port_set(NULL));
 }
 
-static WmResult hw_onewire_bus_part_attach(const WmPart* part)
+static int hw_onewire_bus_part_attach(const WmPart* part)
 {
     const HwOneWireBus* p = (const HwOneWireBus*)part;
     return hw_part_result(hw_onewire_add_bus(p->name, p->bus));

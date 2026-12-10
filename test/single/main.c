@@ -26,29 +26,29 @@ enum
 static uint8_t g_levels[32];
 static unsigned g_led_on, g_idles;
 
-static HwStatus pin_configure(void* context, uint32_t pin, uint32_t flags)
+static int pin_configure(void* context, uint32_t pin, uint32_t flags)
 {
     (void)context;
     if (pin == BUTTON)
         g_levels[pin] = 1; /* pulled up */
     (void)flags;
-    return HW_STATUS_OK;
+    return 0;
 }
 
-static HwStatus pin_write(void* context, uint32_t pin, uint8_t level)
+static int pin_write(void* context, uint32_t pin, uint8_t level)
 {
     (void)context;
     if (pin == LED && level && !g_levels[pin])
         ++g_led_on;
     g_levels[pin] = level;
-    return HW_STATUS_OK;
+    return 0;
 }
 
-static HwStatus pin_read(void* context, uint32_t pin, uint8_t* out_level)
+static int pin_read(void* context, uint32_t pin, uint8_t* out_level)
 {
     (void)context;
     *out_level = g_levels[pin];
-    return HW_STATUS_OK;
+    return 0;
 }
 
 static uint32_t now_ms(void)
@@ -82,10 +82,10 @@ static uint32_t write_out(void* context, WmRuntime* runtime, uint32_t fd, const 
 static const WmWasiHost g_wasi = {.write = write_out};
 
 /* WASI calls from the interpreter's module, the rest from the devices. */
-static WmResult resolve(void* context, const char* module, uint32_t module_length, const char* name,
+static int resolve(void* context, const char* module, uint32_t module_length, const char* name,
                         uint32_t name_length, uint8_t kind, WmExtern* out)
 {
-    WmResult r = wm_wasi_resolve(&g_wasi, module, module_length, name, name_length, &out->as.func);
+    int r = wm_wasi_resolve(&g_wasi, module, module_length, name, name_length, &out->as.func);
     if (r || out->as.func)
     {
         out->kind = WM_EXTERN_FUNC;
@@ -100,21 +100,21 @@ int main(void)
     static const HwPin led = {&hw_pin, "led", LED, HW_GPIO_CAN_OUTPUT, 0};
     static const HwPin button = {&hw_pin, "button", BUTTON, HW_GPIO_CAN_INPUT | HW_GPIO_CAN_PULL_UP | HW_GPIO_CAN_EDGES, 0};
     /* The board as parts: the port before its pins. */
-    static const WmPart* const board[] = {&gpio.part, &led.part, &button.part};
+    static const WmPart* const board[] = {&gpio.part, &led.part, &button.part, &wm_error_texts.part, &hw_error_texts.part};
     WmModule* module = NULL;
     WmInstance* instance = NULL;
     WmRuntime* runtime;
     /* The program's store (vm decision 25): its runtime, module, instance and memory go with it. */
     WmStore* store = wm_store_new(NULL);
     WmExtern entry;
-    WmResult r;
+    int r;
     uint32_t result = 0;
     unsigned long slices = 0;
 
     hw_single_init(now_ms, idle);
     if ((r = wm_parts_attach(board, WM_COUNT(board))))
     {
-        printf("part %s: %s\n", (*wm_part_failed())->name, r);
+        printf("part %s: %s (%d)\n", (*wm_part_failed())->name, wm_reason_text(wm_last_reason()), r);
         return 1;
     }
 
@@ -123,13 +123,13 @@ int main(void)
         (r = wm_instance_new(&instance, store, module, runtime, resolve, NULL)) ||
         (r = wm_instance_export(instance, "app_main", 8, &entry)))
     {
-        printf("load: %s\n", r);
+        printf("load: %s (%d)\n", wm_reason_text(wm_last_reason()), r);
         return 1;
     }
     hw_single_enter(1, runtime, wm_instance_memory(instance));
     wm_set_fuel(runtime, 20);
     r = wm_call(runtime, entry.as.func, NULL, &result);
-    while (r == wm_fuel_exhausted) /* the whole scheduler: one program, slices of fuel */
+    while (r == WM_STOP_FUEL) /* the whole scheduler: one program, slices of fuel */
     {
         ++slices;
         hw_drivers_poll();
@@ -137,11 +137,11 @@ int main(void)
         r = wm_resume(runtime, &result);
     }
     hw_single_leave(1);
-    printf("blink: %s, result %d (presses), led on %u times, %lu slices\n", r ? r : "ended", (int)result, g_led_on,
+    printf("blink: %s, result %d (presses), led on %u times, %lu slices\n", r ? wm_reason_text(wm_last_reason()) : "ended", (int)result, g_led_on,
            slices);
     wm_store_free(store);
     wm_parts_detach_all();
     hw_single_shutdown();
     wm_wasi_free();
-    return r != NULL || (int)result != 1 || g_led_on != 5;
+    return r != 0 || (int)result != 1 || g_led_on != 5;
 }

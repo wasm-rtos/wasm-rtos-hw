@@ -102,15 +102,15 @@ static uint32_t hw_gpio_port_flags(const HwGpioPin* pin)
     return flags;
 }
 
-static HwStatus hw_gpio_configure(const HwGpioPin* pin)
+static int hw_gpio_configure(const HwGpioPin* pin)
 {
     return g_gpio_port->configure != NULL
         ? g_gpio_port->configure(g_gpio_port->context, pin->pin, hw_gpio_port_flags(pin))
-        : HW_STATUS_OK;
+        : 0;
 }
 
 /* A mode the program may ask for on this pin. */
-static HwStatus hw_gpio_check_flags(const HwGpioPin* pin, uint32_t flags)
+static int hw_gpio_check_flags(const HwGpioPin* pin, uint32_t flags)
 {
     uint32_t caps = pin->capabilities;
     uint8_t output = (flags & HW_GPIO_OUTPUT) != 0U;
@@ -119,7 +119,7 @@ static HwStatus hw_gpio_check_flags(const HwGpioPin* pin, uint32_t flags)
         ((flags & HW_GPIO_PULL_UP) != 0U && (flags & HW_GPIO_PULL_DOWN) != 0U) ||
         (!output && (flags & (HW_GPIO_OPEN_DRAIN | HW_GPIO_INIT_HIGH)) != 0U))
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if ((output && (caps & HW_GPIO_CAN_OUTPUT) == 0U) ||
         (!output && (caps & HW_GPIO_CAN_INPUT) == 0U) ||
@@ -127,24 +127,24 @@ static HwStatus hw_gpio_check_flags(const HwGpioPin* pin, uint32_t flags)
         ((flags & HW_GPIO_PULL_DOWN) != 0U && (caps & HW_GPIO_CAN_PULL_DOWN) == 0U) ||
         ((flags & HW_GPIO_OPEN_DRAIN) != 0U && (caps & HW_GPIO_CAN_OPEN_DRAIN) == 0U))
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
-    return HW_STATUS_OK;
+    return 0;
 }
 
-HwStatus hw_gpio_port_set(const HwGpioPort* port)
+int hw_gpio_port_set(const HwGpioPort* port)
 {
     if (port == NULL)
     {
         g_gpio_port = &hw_gpio_no_port;
-        return HW_STATUS_OK;
+        return 0;
     }
     if (port->write == NULL || port->read == NULL)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     g_gpio_port = port;
-    return HW_STATUS_OK;
+    return 0;
 }
 
 static HwGpioName* hw_gpio_find_name(const char* name, uint32_t length)
@@ -162,7 +162,7 @@ static HwGpioName* hw_gpio_find_name(const char* name, uint32_t length)
     return NULL;
 }
 
-HwStatus hw_gpio_add_pin(const char* name, uint32_t pin, uint32_t capabilities, uint32_t options)
+int hw_gpio_add_pin(const char* name, uint32_t pin, uint32_t capabilities, uint32_t options)
 {
     size_t length = name != NULL ? strlen(name) : 0U;
     uint32_t slot = hw_gpio_index_of(pin);
@@ -173,16 +173,16 @@ HwStatus hw_gpio_add_pin(const char* name, uint32_t pin, uint32_t capabilities, 
     if (length == 0U || length > HW_GPIO_NAME_MAX || (capabilities & ~HW_GPIO_CAN_ALL) != 0U ||
         (options & ~HW_GPIO_ACTIVE_LOW) != 0U)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if (hw_gpio_find_name(name, (uint32_t)length) != NULL)
     {
-        return HW_STATUS_BUSY;
+        return -WM_EINUSE;
     }
     if (slot < HW_GPIO_MAX_PINS &&
         (g_gpio.pins[slot]->capabilities != capabilities || g_gpio.pins[slot]->options != options))
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     while (name_slot < HW_GPIO_MAX_NAMES && g_gpio.names[name_slot] != NULL)
     {
@@ -197,18 +197,18 @@ HwStatus hw_gpio_add_pin(const char* name, uint32_t pin, uint32_t capabilities, 
     }
     if (name_slot == HW_GPIO_MAX_NAMES || slot == HW_GPIO_MAX_PINS)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
     /* A platform with pins gives programs the gpio interface. */
-    if (hw_driver_add(&hw_gpio_driver) != HW_STATUS_OK)
+    if (hw_driver_add(&hw_gpio_driver) != 0)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
 
     entry = (HwGpioName*)malloc(sizeof(HwGpioName));
     if (entry == NULL)
     {
-        return HW_STATUS_OUT_OF_MEMORY;
+        return -WM_ENOMEM;
     }
     if (new_pin)
     {
@@ -216,7 +216,7 @@ HwStatus hw_gpio_add_pin(const char* name, uint32_t pin, uint32_t capabilities, 
         if (created == NULL)
         {
             free(entry);
-            return HW_STATUS_OUT_OF_MEMORY;
+            return -WM_ENOMEM;
         }
         created->pin = pin;
         created->capabilities = capabilities;
@@ -227,7 +227,7 @@ HwStatus hw_gpio_add_pin(const char* name, uint32_t pin, uint32_t capabilities, 
     entry->length = (uint8_t)length;
     entry->pin = (uint8_t)(slot + 1U);
     g_gpio.names[name_slot] = entry;
-    return HW_STATUS_OK;
+    return 0;
 }
 
 void hw_gpio_edge(uint32_t pin, uint32_t edges)
@@ -308,26 +308,26 @@ void hw_gpio_poll(void)
     }
 }
 
-HwStatus hw_gpio_open(const char* name, uint32_t length, uint32_t flags, uint32_t* out_id)
+int hw_gpio_open(const char* name, uint32_t length, uint32_t flags, uint32_t* out_id)
 {
     HwGpioName* entry = hw_gpio_find_name(name, length);
     HwGpioPin* pin = entry != NULL ? g_gpio.pins[entry->pin - 1U] : NULL;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     if (g_gpio_port == &hw_gpio_no_port)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     if (pin == NULL)
     {
-        return HW_STATUS_FILE_NOT_FOUND;
+        return -WM_ENOTFOUND;
     }
     if (pin->owner != 0U)
     {
-        return HW_STATUS_BUSY;
+        return -WM_EINUSE;
     }
     status = hw_gpio_check_flags(pin, flags);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         return status;
     }
@@ -339,41 +339,41 @@ HwStatus hw_gpio_open(const char* name, uint32_t length, uint32_t flags, uint32_
     (void)hw_isr_count_take(&pin->rising);
     (void)hw_isr_count_take(&pin->falling);
     status = hw_gpio_configure(pin);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         pin->flags = 0U;
         return status;
     }
     pin->owner = hw_host_task_id();
     *out_id = entry->pin;
-    return HW_STATUS_OK;
+    return 0;
 }
 
-HwStatus hw_gpio_open_capable(const char* name, uint32_t length, uint32_t capability, uint32_t flags,
+int hw_gpio_open_capable(const char* name, uint32_t length, uint32_t capability, uint32_t flags,
                               uint32_t* out_id)
 {
     HwGpioName* entry = hw_gpio_find_name(name, length);
 
     if (entry != NULL && (g_gpio.pins[entry->pin - 1U]->capabilities & capability) == 0U)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     return hw_gpio_open(name, length, flags, out_id);
 }
 
-HwStatus hw_gpio_open_pwm(const char* name, uint32_t length, uint8_t active_low, uint32_t* out_id,
+int hw_gpio_open_pwm(const char* name, uint32_t length, uint8_t active_low, uint32_t* out_id,
                           uint8_t* out_inverted)
 {
     HwGpioName* entry = hw_gpio_find_name(name, length);
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     if (entry != NULL && (g_gpio.pins[entry->pin - 1U]->capabilities & HW_GPIO_CAN_PWM) == 0U)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     /* Logical 0 is "off" whichever way the pin is inverted. */
     status = hw_gpio_open(name, length, HW_GPIO_OUTPUT | (active_low ? HW_GPIO_GUEST_ACTIVE_LOW : 0U), out_id);
-    if (status == HW_STATUS_OK)
+    if (status == 0)
     {
         *out_inverted = hw_gpio_inverted(g_gpio.pins[*out_id - 1U]);
     }
@@ -386,7 +386,7 @@ uint32_t hw_gpio_pin_number(uint32_t id)
     return pin != NULL ? pin->pin : 0U;
 }
 
-HwStatus hw_gpio_open_physical(const char* name, uint32_t length, uint32_t* out_id)
+int hw_gpio_open_physical(const char* name, uint32_t length, uint32_t* out_id)
 {
     HwGpioName* entry = hw_gpio_find_name(name, length);
     uint32_t flags = HW_GPIO_OUTPUT | HW_GPIO_INIT_HIGH;
@@ -418,64 +418,64 @@ void hw_gpio_close(uint32_t id)
     }
 }
 
-HwStatus hw_gpio_set(uint32_t id, uint32_t level)
+int hw_gpio_set(uint32_t id, uint32_t level)
 {
     HwGpioPin* pin = hw_gpio_pin(id);
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     if (pin == NULL || g_gpio_port == &hw_gpio_no_port)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if ((pin->flags & HW_GPIO_OUTPUT) == 0U || level > 1U)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     status = g_gpio_port->write(g_gpio_port->context, pin->pin, (uint8_t)(level ^ hw_gpio_inverted(pin)));
-    if (status == HW_STATUS_OK)
+    if (status == 0)
     {
         pin->level = (uint8_t)level;
     }
     return status;
 }
 
-HwStatus hw_gpio_get(uint32_t id, uint32_t* out_level)
+int hw_gpio_get(uint32_t id, uint32_t* out_level)
 {
     HwGpioPin* pin = hw_gpio_pin(id);
     uint8_t level = 0U;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     if (pin == NULL || g_gpio_port == &hw_gpio_no_port)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     status = g_gpio_port->read(g_gpio_port->context, pin->pin, &level);
-    if (status == HW_STATUS_OK)
+    if (status == 0)
     {
         *out_level = (uint32_t)((level != 0U) ^ hw_gpio_inverted(pin));
     }
     return status;
 }
 
-HwStatus hw_gpio_set_mode(uint32_t id, uint32_t flags)
+int hw_gpio_set_mode(uint32_t id, uint32_t flags)
 {
     HwGpioPin* pin = hw_gpio_pin(id);
     uint32_t previous = 0U;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     if (pin == NULL || g_gpio_port == &hw_gpio_no_port)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     status = hw_gpio_check_flags(pin, flags);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         return status;
     }
     previous = pin->flags;
     pin->flags = flags;
     status = hw_gpio_configure(pin);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         pin->flags = previous;
     }
@@ -486,24 +486,24 @@ HwStatus hw_gpio_set_mode(uint32_t id, uint32_t flags)
     return status;
 }
 
-HwStatus hw_gpio_watch(uint32_t id, uint32_t edges)
+int hw_gpio_watch(uint32_t id, uint32_t edges)
 {
     HwGpioPin* pin = hw_gpio_pin(id);
     uint32_t previous = 0U;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     if (pin == NULL || g_gpio_port == &hw_gpio_no_port || (edges & ~HW_GPIO_GUEST_EDGES) != 0U)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if (edges != 0U && (pin->capabilities & HW_GPIO_CAN_EDGES) == 0U)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     previous = pin->watch;
     pin->watch = edges;
     status = hw_gpio_configure(pin);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         pin->watch = previous;
         return status;
@@ -512,7 +512,7 @@ HwStatus hw_gpio_watch(uint32_t id, uint32_t edges)
     pin->events = 0U;
     (void)hw_isr_count_take(&pin->rising);
     (void)hw_isr_count_take(&pin->falling);
-    return HW_STATUS_OK;
+    return 0;
 }
 
 uint32_t hw_gpio_take_events(uint32_t id)
@@ -641,19 +641,19 @@ static void hw_gpio_restore(HwSystemStream* stream)
         pin = entry != NULL ? g_gpio.pins[entry->pin - 1U] : NULL;
         if (pin == NULL || g_gpio_port == &hw_gpio_no_port)
         {
-            hw_host_system_device(stream, &hw_gpio_driver, old_id, 0U, NULL);
+            hw_host_system_device(stream, &hw_gpio_driver, old_id, 0U, 0U);
             continue;
         }
         if (pin->owner != 0U || owner == 0U)
         {
             /* Two saved pins on one: the stream is broken. */
-            hw_host_system_fail(stream, HW_STATUS_INVALID_ARGUMENT);
+            hw_host_system_fail(stream, -WM_EINVAL);
             return;
         }
-        if (hw_gpio_check_flags(pin, flags) != HW_STATUS_OK || (watch & ~HW_GPIO_GUEST_EDGES) != 0U ||
+        if (hw_gpio_check_flags(pin, flags) != 0 || (watch & ~HW_GPIO_GUEST_EDGES) != 0U ||
             (watch != 0U && (pin->capabilities & HW_GPIO_CAN_EDGES) == 0U))
         {
-            hw_host_system_device(stream, &hw_gpio_driver, old_id, 0U, "a device it held cannot be set up");
+            hw_host_system_device(stream, &hw_gpio_driver, old_id, 0U, HW_REASON_DEVICE_NOT_SET_UP);
             continue;
         }
         /* An output comes back at the level the program left it. */
@@ -664,17 +664,17 @@ static void hw_gpio_restore(HwSystemStream* stream)
         pin->watch = watch;
         (void)hw_isr_count_take(&pin->rising);
         (void)hw_isr_count_take(&pin->falling);
-        if (hw_gpio_configure(pin) != HW_STATUS_OK)
+        if (hw_gpio_configure(pin) != 0)
         {
             pin->flags = 0U;
             pin->watch = 0U;
             (void)hw_gpio_configure(pin);
-            hw_host_system_device(stream, &hw_gpio_driver, old_id, 0U, "a device it held cannot be set up");
+            hw_host_system_device(stream, &hw_gpio_driver, old_id, 0U, HW_REASON_DEVICE_NOT_SET_UP);
             continue;
         }
         pin->events = events;
         pin->owner = owner;
-        hw_host_system_device(stream, &hw_gpio_driver, old_id, entry->pin, NULL);
+        hw_host_system_device(stream, &hw_gpio_driver, old_id, entry->pin, 0U);
     }
 }
 #endif
@@ -693,7 +693,7 @@ static HW_HOST_FUNCTION(hw_gpio_call_open)
     char name_storage[HW_ABI_NAME_MAX];
     uint32_t id = 0U;
     int32_t handle = 0;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     HW_ABI_UNUSED();
 
     handle = hw_abi_read_name(name_address, name_length, name_storage, &name);
@@ -706,9 +706,9 @@ static HW_HOST_FUNCTION(hw_gpio_call_open)
         HW_HOST_RETURN(-WR_EINVAL);
     }
     status = hw_gpio_open(name, name_length, flags, &id);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
-        HW_HOST_RETURN(status == HW_STATUS_BUSY ? -WR_EINUSE : hw_abi_error(status));
+        HW_HOST_RETURN(status == -WM_EINUSE ? -WR_EINUSE : hw_abi_error(status));
     }
     handle = hw_driver_handle_new(&hw_gpio_driver, id);
     if (handle < 0)
@@ -741,7 +741,7 @@ static HW_HOST_FUNCTION(hw_gpio_call_get)
     uint32_t id = 0U;
     int found = hw_driver_handle_get(&hw_gpio_driver, handle, &id);
     uint32_t level = 0U;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     HW_ABI_UNUSED();
 
     if (!found)
@@ -749,7 +749,7 @@ static HW_HOST_FUNCTION(hw_gpio_call_get)
         HW_HOST_RETURN(-WR_EBADH);
     }
     status = hw_gpio_get(id, &level);
-    HW_HOST_RETURN(status == HW_STATUS_OK ? (int32_t)level : hw_abi_error(status));
+    HW_HOST_RETURN(status == 0 ? (int32_t)level : hw_abi_error(status));
 }
 
 static HW_HOST_FUNCTION(hw_gpio_call_set_mode)
@@ -828,18 +828,18 @@ const HwDriver hw_gpio_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static WmResult hw_gpio_port_attach(const WmPart* part)
+static int hw_gpio_port_attach(const WmPart* part)
 {
     return hw_part_result(hw_gpio_port_set((const HwGpioPort*)part));
 }
 
-static WmResult hw_gpio_port_detach(const WmPart* part)
+static int hw_gpio_port_detach(const WmPart* part)
 {
     (void)part;
     return hw_part_result(hw_gpio_port_set(NULL));
 }
 
-static WmResult hw_pin_part_attach(const WmPart* part)
+static int hw_pin_part_attach(const WmPart* part)
 {
     const HwPin* p = (const HwPin*)part;
     return hw_part_result(hw_gpio_add_pin(p->name, p->pin, p->capabilities, p->options));

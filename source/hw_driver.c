@@ -7,59 +7,38 @@
 
 #include <stdlib.h>
 
-/* The trap HW_HOST_CHECK_ADDR returns. */
-const char hw_host_out_of_bounds[] = "trap: out of bounds memory access";
 
-int32_t hw_abi_error(HwStatus status)
+/*
+ * A failure as a program's ABI says it (WR_E..., the same numbers as
+ * WM_E... for 1 to 24): what only hosts see maps as it always did.
+ */
+int32_t hw_abi_error(int status)
 {
-    switch (status)
+    switch (-status)
     {
-        case HW_STATUS_OK: return 0;
-        case HW_STATUS_OUT_OF_MEMORY: return -WR_ENOMEM;
-        case HW_STATUS_WASM_ERROR: return -WR_EBADPROGRAM;
-        case HW_STATUS_TASK_DEAD: return -WR_EDEAD;
-        case HW_STATUS_TASK_NOT_FOUND:
-        case HW_STATUS_QUEUE_NOT_FOUND:
-        case HW_STATUS_MUTEX_NOT_FOUND:
-        case HW_STATUS_SEMAPHORE_NOT_FOUND:
-        case HW_STATUS_EVENT_GROUP_NOT_FOUND:
-        case HW_STATUS_TIMER_NOT_FOUND: return -WR_EBADH;
-        case HW_STATUS_BUFFER_TOO_SMALL: return -WR_ETOOLONG;
-        case HW_STATUS_UNSUPPORTED:
-        case HW_STATUS_READ_ONLY: return -WR_EUNSUPPORTED;
-        case HW_STATUS_OUT_OF_BOUNDS: return -WR_EFAULT;
-        case HW_STATUS_QUEUE_FULL:
-        case HW_STATUS_SEMAPHORE_FULL: return -WR_EFULL;
-        case HW_STATUS_QUEUE_EMPTY: return -WR_EEMPTY;
-        case HW_STATUS_TIMEOUT: return -WR_ETIMEOUT;
-        case HW_STATUS_BUSY: return -WR_EBUSY;
-        case HW_STATUS_NOT_OWNER: return -WR_ENOTOWNER;
-        case HW_STATUS_ABORTED: return -WR_EABORTED;
-        case HW_STATUS_LIMIT_REACHED: return -WR_ELIMIT;
-        case HW_STATUS_FILE_NOT_FOUND:
-        case HW_STATUS_END_OF_DIRECTORY: return -WR_ENOTFOUND;
-        case HW_STATUS_NACK: return -WR_ENACK;
-        case HW_STATUS_BUS_ERROR: return -WR_EBUS;
-        case HW_STATUS_NOT_A_DIRECTORY: return -WR_ENOTDIR;
-        case HW_STATUS_IS_A_DIRECTORY: return -WR_EISDIR;
-        default: return -WR_EINVAL;
+        case WM_EINUSE: return -WR_EBUSY;
+        case WM_EROFS: return -WR_EUNSUPPORTED;
+        case WM_EIO:
+        case WM_EINPROGRESS:
+        case WM_EUNLINKABLE: return -WR_EINVAL;
+        default: return status;
     }
 }
 
-int32_t hw_driver_property(HwStatus status, uint32_t value)
+int32_t hw_driver_property(int status, uint32_t value)
 {
-    return status == HW_STATUS_OK ? (int32_t)(value & 0x7FFFFFFFU) : hw_abi_error(status);
+    return status == 0 ? (int32_t)(value & 0x7FFFFFFFU) : hw_abi_error(status);
 }
 
 int32_t hw_driver_open(const HwDriver* driver, uint32_t name_address, uint32_t name_length,
-                       HwStatus (*opener)(const char* name, uint32_t length, void* context, uint32_t* out_id),
+                       int (*opener)(const char* name, uint32_t length, void* context, uint32_t* out_id),
                        void* context)
 {
     const char* name = NULL;
     char name_storage[HW_ABI_NAME_MAX];
     uint32_t id = 0U;
     int32_t handle = hw_abi_read_name(name_address, name_length, name_storage, &name);
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     if (handle < 0)
     {
@@ -70,9 +49,9 @@ int32_t hw_driver_open(const HwDriver* driver, uint32_t name_address, uint32_t n
         return -WR_EINVAL;
     }
     status = opener(name, name_length, context, &id);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
-        return status == HW_STATUS_BUSY ? -WR_EINUSE : hw_abi_error(status);
+        return status == -WM_EINUSE ? -WR_EINUSE : hw_abi_error(status);
     }
     handle = hw_driver_handle_new(driver, id);
     if (handle < 0 && driver->close != NULL)
@@ -93,30 +72,30 @@ static struct
 }* g_bound;
 static uint32_t g_bound_count, g_bound_room;
 
-HwStatus hw_driver_add(const HwDriver* driver)
+int hw_driver_add(const HwDriver* driver)
 {
     uint32_t index = 0U;
 
     if (driver == NULL || driver->interface == NULL)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     for (index = 0U; index < g_driver_count; ++index)
     {
         if (g_drivers[index] == driver)
         {
-            return HW_STATUS_OK;
+            return 0;
         }
     }
     if (g_driver_count == HW_MAX_DRIVERS)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
     g_drivers[g_driver_count++] = driver;
-    return HW_STATUS_OK;
+    return 0;
 }
 
-static WmResult hw_driver_attach(const WmPart* part)
+static int hw_driver_attach(const WmPart* part)
 {
     return hw_part_result(hw_driver_add((const HwDriver*)part));
 }
@@ -275,7 +254,7 @@ int32_t hw_abi_read_name(uint32_t address, uint32_t length, char* storage, const
     {
         return -WR_ETOOLONG;
     }
-    if (hw_host_guest_read(address, storage, length) != HW_STATUS_OK)
+    if (hw_host_guest_read(address, storage, length) != 0)
     {
         return -WR_EFAULT;
     }
@@ -391,7 +370,7 @@ int hw_signature(const char* signature, uint8_t params[16], uint32_t* out_param_
     return 0;
 }
 
-WmResult hw_driver_resolve(void* context, const char* module, uint32_t module_length, const char* name,
+int hw_driver_resolve(void* context, const char* module, uint32_t module_length, const char* name,
                            uint32_t name_length, uint8_t kind, WmExtern* out)
 {
     const char* interface = NULL;
@@ -406,19 +385,19 @@ WmResult hw_driver_resolve(void* context, const char* module, uint32_t module_le
     if (kind != WM_EXTERN_FUNC || !hw_abi_module(module, module_length, &interface, &interface_length, &minor) ||
         !(call = hw_driver_find_call(interface, interface_length, name, name_length, minor, &offered)))
     {
-        return NULL;
+        return 0;
     }
     for (uint32_t i = 0U; i < g_bound_count; ++i)
     {
         if (g_bound[i].call == call)
         {
             out->as.func = g_bound[i].func;
-            return NULL;
+            return 0;
         }
     }
     if (hw_signature(call->signature, params, &param_count, &result, &result_count) != 0)
     {
-        return "invalid driver call signature";
+        return wm_fail(WM_EINVAL, WM_REASON_HOST_FUNCTION_SIGNATURE);
     }
     if (g_bound_count == g_bound_room)
     {
@@ -426,45 +405,29 @@ WmResult hw_driver_resolve(void* context, const char* module, uint32_t module_le
         void* grown = realloc(g_bound, room * sizeof(*g_bound));
         if (!grown)
         {
-            return "exhaustion: out of memory";
+            return wm_fail(WM_ENOMEM, WM_REASON_OUT_OF_MEMORY);
         }
         g_bound = grown;
         g_bound_room = room;
     }
     if (!(func = wm_host_function_new(params, param_count, &result, result_count, call->function, NULL)))
     {
-        return "exhaustion: out of memory";
+        return wm_fail(WM_ENOMEM, WM_REASON_OUT_OF_MEMORY);
     }
     g_bound[g_bound_count].call = call;
     g_bound[g_bound_count++].func = func;
     out->as.func = func;
-    return NULL;
+    return 0;
 }
 
-/*
- * A setup call's status as a part's result (wm.h): NULL, or what a host
- * prints with the part's name. On AVR only the kind of error: strings there
- * take RAM (the engine's errors are as terse).
- */
-#if defined(__AVR__)
-#define HW_PART_ERROR(kind, text) kind
-#else
-#define HW_PART_ERROR(kind, text) kind " " text
-#endif
-WmResult hw_part_result(HwStatus status)
+/* A setup call's failure as a part's: its reason one of the devices' (hw_reasons.def). */
+int hw_part_result(int status)
 {
-    /* Branches, not a switch: a table of the strings would take RAM on AVR. */
-    if (status == HW_STATUS_OK)
-    {
-        return NULL;
-    }
-    if (status == HW_STATUS_UNSUPPORTED)
-    {
-        return HW_PART_ERROR("unsupported:", "no port for it before it");
-    }
-    if (status == HW_STATUS_LIMIT_REACHED || status == HW_STATUS_OUT_OF_MEMORY)
-    {
-        return HW_PART_ERROR("exhaustion:", "no room for it");
-    }
-    return HW_PART_ERROR("invalid:", "taken already, or a part the devices cannot take");
+    if (!status)
+        return 0;
+    if (status == -WM_EUNSUPPORTED)
+        return HW_FAIL(NO_PORT);
+    if (status == -WM_ELIMIT || status == -WM_ENOMEM)
+        return HW_FAIL(NO_ROOM);
+    return HW_FAIL(TAKEN);
 }

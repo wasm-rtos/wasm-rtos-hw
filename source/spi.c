@@ -44,42 +44,42 @@ static const HwSpiPort* g_spi_port = &hw_spi_no_port;
 
 extern const HwBusKind hw_spi_kind;
 
-HwStatus hw_spi_port_set(const HwSpiPort* port)
+int hw_spi_port_set(const HwSpiPort* port)
 {
     if (port == NULL)
     {
         g_spi_port = &hw_spi_no_port;
-        return HW_STATUS_OK;
+        return 0;
     }
     if (port->transaction == NULL)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     g_spi_port = port;
-    return HW_STATUS_OK;
+    return 0;
 }
 
 extern const HwDriver hw_spi_driver;
 
-HwStatus hw_spi_add_bus(const char* name, uint32_t bus, uint32_t max_hz)
+int hw_spi_add_bus(const char* name, uint32_t bus, uint32_t max_hz)
 {
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
 
     if (max_hz == 0U)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     status = hw_bus_add(&hw_spi_kind, name, bus, max_hz);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         return status;
     }
     /* A platform with these devices gives programs the spi interface. */
-    if (hw_driver_add(&hw_spi_driver) != HW_STATUS_OK)
+    if (hw_driver_add(&hw_spi_driver) != 0)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
-    return HW_STATUS_OK;
+    return 0;
 }
 
 uint32_t hw_spi_get_owner(uint32_t bus, uint32_t cs_pin)
@@ -97,26 +97,26 @@ uint32_t hw_spi_get_owner(uint32_t bus, uint32_t cs_pin)
     return 0U;
 }
 
-HwStatus hw_spi_open(const char* bus_name, uint32_t bus_length, const char* cs, uint32_t cs_length,
+int hw_spi_open(const char* bus_name, uint32_t bus_length, const char* cs, uint32_t cs_length,
                      uint32_t mode, uint32_t frequency_hz, uint32_t* out_id)
 {
     HwBus* bus = NULL;
     HwSpiDevice* slot = NULL;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     uint32_t index = 0U;
 
     if (g_spi_port == &hw_spi_no_port)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     status = hw_bus_find(&hw_spi_kind, bus_name, bus_length, &bus);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         return status;
     }
     if ((mode & ~(HW_SPI_CPHA | HW_SPI_CPOL | HW_SPI_LSB_FIRST)) != 0U)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     /* A program that drives chip select itself needs the bus to itself. */
     for (index = 0U; index < HW_SPI_MAX_DEVICES; ++index)
@@ -124,7 +124,7 @@ HwStatus hw_spi_open(const char* bus_name, uint32_t bus_length, const char* cs, 
         HwSpiDevice* device = &g_spi.devices[index];
         if (device->on.owner != 0U && device->on.bus == bus && (device->cs == 0U || cs_length == 0U))
         {
-            return HW_STATUS_BUSY;
+            return -WM_EINUSE;
         }
         if (device->on.owner == 0U && slot == NULL)
         {
@@ -133,7 +133,7 @@ HwStatus hw_spi_open(const char* bus_name, uint32_t bus_length, const char* cs, 
     }
     if (slot == NULL)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
 
     memset(slot, 0, sizeof(*slot));
@@ -141,7 +141,7 @@ HwStatus hw_spi_open(const char* bus_name, uint32_t bus_length, const char* cs, 
     if (cs_length > 0U)
     {
         status = hw_gpio_open_physical(cs, cs_length, &slot->cs);
-        if (status != HW_STATUS_OK)
+        if (status != 0)
         {
             slot->cs = 0U;
             return status;
@@ -153,7 +153,7 @@ HwStatus hw_spi_open(const char* bus_name, uint32_t bus_length, const char* cs, 
     slot->frequency_hz = frequency_hz == 0U || frequency_hz > bus->frequency_hz ? bus->frequency_hz : frequency_hz;
     slot->on.owner = hw_host_task_id();
     *out_id = (uint32_t)(slot - g_spi.devices + 1);
-    return HW_STATUS_OK;
+    return 0;
 }
 
 void hw_spi_close(uint32_t id)
@@ -171,18 +171,18 @@ void hw_spi_close(uint32_t id)
     memset(device, 0, sizeof(*device));
 }
 
-HwStatus hw_spi_transaction(uint32_t id, const HwSpiOp* ops, uint32_t count)
+int hw_spi_transaction(uint32_t id, const HwSpiOp* ops, uint32_t count)
 {
     HwSpiDevice* device = (HwSpiDevice*)hw_bus_device(&hw_spi_kind, id);
     uint32_t index = 0U;
 
     if (device == NULL || count == 0U || count > HW_BUS_MAX_OPS)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if (g_spi_port == &hw_spi_no_port)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     for (index = 0U; index < count; ++index)
     {
@@ -190,7 +190,7 @@ HwStatus hw_spi_transaction(uint32_t id, const HwSpiOp* ops, uint32_t count)
         if (op->kind < HW_SPI_WRITE || op->kind > HW_SPI_DELAY_US ||
             (op->kind == HW_SPI_DELAY_US && op->length > HW_SPI_MAX_DELAY_US))
         {
-            return HW_STATUS_INVALID_ARGUMENT;
+            return -WM_EINVAL;
         }
     }
     return hw_bus_start(device->on.bus, device->cs_pin, device->frequency_hz, device->mode, device->cs, ops, count, 1U);
@@ -205,7 +205,7 @@ void hw_spi_shutdown(void)
 
 /* ---- What bus.c asks of the kind ------------------------------------------- */
 
-static HwStatus hw_spi_run(HwBus* bus)
+static int hw_spi_run(HwBus* bus)
 {
     return g_spi_port->transaction(g_spi_port->context, bus->bus, bus->mode, bus->transfer_hz, ((HwSpiBusState*)bus)->ops,
                                   bus->count);
@@ -247,7 +247,7 @@ static int32_t hw_spi_read_op(const uint8_t* record, HwBusBuffers* buffers, void
     return result;
 }
 
-static HwStatus hw_spi_run_ops(uint32_t id, const void* ops, uint32_t count)
+static int hw_spi_run_ops(uint32_t id, const void* ops, uint32_t count)
 {
     return hw_spi_transaction(id, (const HwSpiOp*)ops, count);
 }
@@ -263,7 +263,7 @@ static void hw_spi_save_device(HwSystemStream* stream, const HwBusDevice* on)
 }
 
 /* Its chip select is a pin gpio restored first. */
-static uint8_t hw_spi_restore_device(HwSystemStream* stream, HwBusDevice* on, const HwBus* bus, const char** gone)
+static uint8_t hw_spi_restore_device(HwSystemStream* stream, HwBusDevice* on, const HwBus* bus, uint32_t* gone)
 {
     HwSpiDevice* device = (HwSpiDevice*)on;
     uint32_t old_cs = 0U;
@@ -331,7 +331,7 @@ static HW_HOST_FUNCTION(hw_spi_call_open)
     char cs_storage[HW_ABI_NAME_MAX];
     uint32_t id = 0U;
     int32_t handle = 0;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     HW_ABI_UNUSED();
 
     handle = hw_abi_read_name(bus_address, bus_length, bus_storage, &bus);
@@ -407,18 +407,18 @@ const HwDriver hw_spi_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static WmResult hw_spi_port_attach(const WmPart* part)
+static int hw_spi_port_attach(const WmPart* part)
 {
     return hw_part_result(hw_spi_port_set((const HwSpiPort*)part));
 }
 
-static WmResult hw_spi_port_detach(const WmPart* part)
+static int hw_spi_port_detach(const WmPart* part)
 {
     (void)part;
     return hw_part_result(hw_spi_port_set(NULL));
 }
 
-static WmResult hw_spi_bus_part_attach(const WmPart* part)
+static int hw_spi_bus_part_attach(const WmPart* part)
 {
     const HwSpiBus* p = (const HwSpiBus*)part;
     return hw_part_result(hw_spi_add_bus(p->name, p->bus, p->max_hz));

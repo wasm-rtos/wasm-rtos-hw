@@ -43,20 +43,20 @@ static HwDisplayState* hw_display_slot(uint32_t id)
 }
 
 /* An open display a program may draw on now. */
-static HwStatus hw_display_usable(uint32_t id, HwDisplayState** out_display)
+static int hw_display_usable(uint32_t id, HwDisplayState** out_display)
 {
     HwDisplayState* display = hw_display_slot(id);
 
     if (display == NULL || display->owner == 0U)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if (g_display_port == &hw_display_no_port)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     *out_display = display;
-    return HW_STATUS_OK;
+    return 0;
 }
 
 /* Bytes a width x height rectangle takes in format. */
@@ -71,33 +71,33 @@ static uint64_t hw_display_rect_bytes(uint32_t format, uint32_t width, uint32_t 
     }
 }
 
-static HwStatus hw_display_check_rect(const HwDisplayState* display, uint32_t x, uint32_t y, uint32_t width,
+static int hw_display_check_rect(const HwDisplayState* display, uint32_t x, uint32_t y, uint32_t width,
                                       uint32_t height, uint32_t format)
 {
     if (format == 0U || format > 31U || (display->info.formats & HW_DISPLAY_FORMAT_BIT(format)) == 0U)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     if ((uint64_t)x + width > display->info.width || (uint64_t)y + height > display->info.height)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
-    return HW_STATUS_OK;
+    return 0;
 }
 
-HwStatus hw_display_port_set(const HwDisplayPort* port)
+int hw_display_port_set(const HwDisplayPort* port)
 {
     if (port == NULL)
     {
         g_display_port = &hw_display_no_port;
-        return HW_STATUS_OK;
+        return 0;
     }
     if (port->write == NULL)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     g_display_port = port;
-    return HW_STATUS_OK;
+    return 0;
 }
 
 static HwDisplayState* hw_display_find_name(const char* name, uint32_t length)
@@ -117,7 +117,7 @@ static HwDisplayState* hw_display_find_name(const char* name, uint32_t length)
 
 extern const HwDriver hw_display_driver;
 
-HwStatus hw_display_add(const char* name, uint32_t display, const HwDisplayInfo* info)
+int hw_display_add(const char* name, uint32_t display, const HwDisplayInfo* info)
 {
     size_t length = name != NULL ? strlen(name) : 0U;
     HwDisplayState* slot = NULL;
@@ -128,7 +128,7 @@ HwStatus hw_display_add(const char* name, uint32_t display, const HwDisplayInfo*
         (info->formats & ~HW_DISPLAY_KNOWN_FORMATS) != 0U ||
         (info->formats & HW_DISPLAY_FORMAT_BIT(info->format)) == 0U)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     for (index = 0U; index < HW_DISPLAY_MAX; ++index)
     {
@@ -136,7 +136,7 @@ HwStatus hw_display_add(const char* name, uint32_t display, const HwDisplayInfo*
         if (entry->used && (entry->display == display ||
                             (entry->name_length == length && memcmp(entry->name, name, length) == 0)))
         {
-            return HW_STATUS_BUSY;
+            return -WM_EINUSE;
         }
         if (!entry->used && slot == NULL)
         {
@@ -145,7 +145,7 @@ HwStatus hw_display_add(const char* name, uint32_t display, const HwDisplayInfo*
     }
     if (slot == NULL)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
     memset(slot, 0, sizeof(*slot));
     slot->used = 1U;
@@ -154,11 +154,11 @@ HwStatus hw_display_add(const char* name, uint32_t display, const HwDisplayInfo*
     slot->name_length = (uint8_t)length;
     slot->info = *info;
     /* A platform with these devices gives programs the display interface. */
-    if (hw_driver_add(&hw_display_driver) != HW_STATUS_OK)
+    if (hw_driver_add(&hw_display_driver) != 0)
     {
-        return HW_STATUS_LIMIT_REACHED;
+        return -WM_ELIMIT;
     }
-    return HW_STATUS_OK;
+    return 0;
 }
 
 uint32_t hw_display_get_owner(uint32_t display)
@@ -175,26 +175,26 @@ uint32_t hw_display_get_owner(uint32_t display)
     return 0U;
 }
 
-HwStatus hw_display_open(const char* name, uint32_t length, uint32_t* out_id)
+int hw_display_open(const char* name, uint32_t length, uint32_t* out_id)
 {
     HwDisplayState* display = NULL;
 
     if (g_display_port == &hw_display_no_port)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     display = hw_display_find_name(name, length);
     if (display == NULL)
     {
-        return HW_STATUS_FILE_NOT_FOUND;
+        return -WM_ENOTFOUND;
     }
     if (display->owner != 0U)
     {
-        return HW_STATUS_BUSY;
+        return -WM_EINUSE;
     }
     display->owner = hw_host_task_id();
     *out_id = (uint32_t)(display - g_display.displays + 1);
-    return HW_STATUS_OK;
+    return 0;
 }
 
 /* The picture stays; the next program to open the display draws over it. */
@@ -208,62 +208,62 @@ void hw_display_close(uint32_t id)
     }
 }
 
-HwStatus hw_display_get(uint32_t id, uint32_t property, uint32_t* out_value)
+int hw_display_get(uint32_t id, uint32_t property, uint32_t* out_value)
 {
     HwDisplayState* display = hw_display_slot(id);
 
     if (display == NULL || display->owner == 0U)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     switch (property)
     {
-        case HW_DISPLAY_PROP_WIDTH: *out_value = display->info.width; return HW_STATUS_OK;
-        case HW_DISPLAY_PROP_HEIGHT: *out_value = display->info.height; return HW_STATUS_OK;
-        case HW_DISPLAY_PROP_SHAPE: *out_value = display->info.shape; return HW_STATUS_OK;
-        case HW_DISPLAY_PROP_FORMAT: *out_value = display->info.format; return HW_STATUS_OK;
-        case HW_DISPLAY_PROP_FORMATS: *out_value = display->info.formats; return HW_STATUS_OK;
-        case HW_DISPLAY_PROP_DPI: *out_value = display->info.dpi; return HW_STATUS_OK;
+        case HW_DISPLAY_PROP_WIDTH: *out_value = display->info.width; return 0;
+        case HW_DISPLAY_PROP_HEIGHT: *out_value = display->info.height; return 0;
+        case HW_DISPLAY_PROP_SHAPE: *out_value = display->info.shape; return 0;
+        case HW_DISPLAY_PROP_FORMAT: *out_value = display->info.format; return 0;
+        case HW_DISPLAY_PROP_FORMATS: *out_value = display->info.formats; return 0;
+        case HW_DISPLAY_PROP_DPI: *out_value = display->info.dpi; return 0;
         case HW_DISPLAY_PROP_BRIGHTNESS:
             if (!display->info.has_brightness)
             {
-                return HW_STATUS_UNSUPPORTED;
+                return -WM_EUNSUPPORTED;
             }
             *out_value = display->info.brightness;
-            return HW_STATUS_OK;
+            return 0;
         default:
             /* A property of a later ABI version: this build cannot answer it. */
-            return HW_STATUS_UNSUPPORTED;
+            return -WM_EUNSUPPORTED;
     }
 }
 
-HwStatus hw_display_write(uint32_t id, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+int hw_display_write(uint32_t id, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
                           uint32_t format, const void* pixels, uint32_t size)
 {
     HwDisplayState* display = NULL;
-    HwStatus status = hw_display_usable(id, &display);
+    int status = hw_display_usable(id, &display);
 
-    if (status == HW_STATUS_OK)
+    if (status == 0)
     {
         status = hw_display_check_rect(display, x, y, width, height, format);
     }
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         return status;
     }
     if (hw_display_rect_bytes(format, width, height) != size)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if (width == 0U || height == 0U)
     {
-        return HW_STATUS_OK;
+        return 0;
     }
     return g_display_port->write(g_display_port->context, display->display, x, y, width, height, format, pixels, size);
 }
 
 /* Fill through write, a run of pixels at a time, for ports without fill. */
-static HwStatus hw_display_fill_by_rows(const HwDisplayState* display, uint32_t x, uint32_t y, uint32_t width,
+static int hw_display_fill_by_rows(const HwDisplayState* display, uint32_t x, uint32_t y, uint32_t width,
                                         uint32_t height, uint32_t format, uint32_t color)
 {
     uint8_t run[HW_DISPLAY_FILL_CHUNK];
@@ -293,45 +293,45 @@ static HwStatus hw_display_fill_by_rows(const HwDisplayState* display, uint32_t 
         while (done < width)
         {
             uint32_t count = width - done < run_pixels ? width - done : run_pixels;
-            HwStatus status = g_display_port->write(g_display_port->context, display->display, x + done, y + row, count,
+            int status = g_display_port->write(g_display_port->context, display->display, x + done, y + row, count,
                                                    1U, format, run, (uint32_t)hw_display_rect_bytes(format, count, 1U));
-            if (status != HW_STATUS_OK)
+            if (status != 0)
             {
                 return status;
             }
             done += count;
         }
     }
-    return HW_STATUS_OK;
+    return 0;
 }
 
-HwStatus hw_display_fill(uint32_t id, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+int hw_display_fill(uint32_t id, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
                          uint32_t format, uint32_t color)
 {
     HwDisplayState* display = NULL;
-    HwStatus status = hw_display_usable(id, &display);
+    int status = hw_display_usable(id, &display);
 
-    if (status == HW_STATUS_OK)
+    if (status == 0)
     {
         status = hw_display_check_rect(display, x, y, width, height, format);
     }
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         return status;
     }
     if ((format == HW_DISPLAY_MONO1 && color > 1U) || (format == HW_DISPLAY_RGB565 && color > 0xFFFFU) ||
         (format == HW_DISPLAY_XRGB8888 && color > 0xFFFFFFU))
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     if (width == 0U || height == 0U)
     {
-        return HW_STATUS_OK;
+        return 0;
     }
     if (g_display_port->fill != NULL)
     {
         status = g_display_port->fill(g_display_port->context, display->display, x, y, width, height, format, color);
-        if (status != HW_STATUS_UNSUPPORTED)
+        if (status != -WM_EUNSUPPORTED)
         {
             return status;
         }
@@ -339,37 +339,37 @@ HwStatus hw_display_fill(uint32_t id, uint32_t x, uint32_t y, uint32_t width, ui
     return hw_display_fill_by_rows(display, x, y, width, height, format, color);
 }
 
-HwStatus hw_display_flush(uint32_t id)
+int hw_display_flush(uint32_t id)
 {
     HwDisplayState* display = NULL;
-    HwStatus status = hw_display_usable(id, &display);
+    int status = hw_display_usable(id, &display);
 
-    if (status != HW_STATUS_OK || g_display_port->flush == NULL)
+    if (status != 0 || g_display_port->flush == NULL)
     {
         return status;
     }
     return g_display_port->flush(g_display_port->context, display->display);
 }
 
-HwStatus hw_display_set_brightness(uint32_t id, uint32_t level)
+int hw_display_set_brightness(uint32_t id, uint32_t level)
 {
     HwDisplayState* display = NULL;
-    HwStatus status = hw_display_usable(id, &display);
+    int status = hw_display_usable(id, &display);
 
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         return status;
     }
     if (!display->info.has_brightness || g_display_port->set_brightness == NULL)
     {
-        return HW_STATUS_UNSUPPORTED;
+        return -WM_EUNSUPPORTED;
     }
     if (level > 255U)
     {
-        return HW_STATUS_INVALID_ARGUMENT;
+        return -WM_EINVAL;
     }
     status = g_display_port->set_brightness(g_display_port->context, display->display, (uint8_t)level);
-    if (status == HW_STATUS_OK)
+    if (status == 0)
     {
         display->info.brightness = (uint8_t)level;
     }
@@ -403,8 +403,7 @@ static void hw_display_save(HwSystemStream* stream)
         if (!display->info.keeps_image)
         {
             /* It would come back blank, and the program would not know to draw again. */
-            hw_host_system_refuse(stream, HW_STATUS_UNSUPPORTED,
-                             "unsupported: a display in use loses its picture in the sleep");
+            HW_REFUSE(stream, DISPLAY_LOSES_PICTURE);
             return;
         }
         ++count;
@@ -444,27 +443,27 @@ static void hw_display_restore(HwSystemStream* stream)
         display = (g_display_port != &hw_display_no_port) ? hw_display_find_name(name, length) : NULL;
         if (display == NULL)
         {
-            hw_host_system_device(stream, &hw_display_driver, old_id, 0U, NULL);
+            hw_host_system_device(stream, &hw_display_driver, old_id, 0U, 0U);
             continue;
         }
         if (display->owner != 0U || owner == 0U)
         {
-            hw_host_system_fail(stream, HW_STATUS_INVALID_ARGUMENT);
+            hw_host_system_fail(stream, -WM_EINVAL);
             return;
         }
         if (display->info.has_brightness && g_display_port->set_brightness != NULL &&
             brightness != display->info.brightness)
         {
             if (g_display_port->set_brightness(g_display_port->context, display->display, (uint8_t)brightness) !=
-                HW_STATUS_OK)
+                0)
             {
-                hw_host_system_device(stream, &hw_display_driver, old_id, 0U, "a device it held cannot be set up");
+                hw_host_system_device(stream, &hw_display_driver, old_id, 0U, HW_REASON_DEVICE_NOT_SET_UP);
                 continue;
             }
             display->info.brightness = (uint8_t)brightness;
         }
         display->owner = owner;
-        hw_host_system_device(stream, &hw_display_driver, old_id, (uint32_t)(display - g_display.displays + 1), NULL);
+        hw_host_system_device(stream, &hw_display_driver, old_id, (uint32_t)(display - g_display.displays + 1), 0U);
     }
 }
 #endif
@@ -483,7 +482,7 @@ static HW_HOST_FUNCTION(hw_display_call_open)
     char name_storage[HW_ABI_NAME_MAX];
     uint32_t id = 0U;
     int32_t handle = 0;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     HW_ABI_UNUSED();
 
     handle = hw_abi_read_name(name_address, name_length, name_storage, &name);
@@ -496,9 +495,9 @@ static HW_HOST_FUNCTION(hw_display_call_open)
         HW_HOST_RETURN(-WR_EINVAL);
     }
     status = hw_display_open(name, name_length, &id);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
-        HW_HOST_RETURN(status == HW_STATUS_BUSY ? -WR_EINUSE : hw_abi_error(status));
+        HW_HOST_RETURN(status == -WM_EINUSE ? -WR_EINUSE : hw_abi_error(status));
     }
     handle = hw_driver_handle_new(&hw_display_driver, id);
     if (handle < 0)
@@ -516,7 +515,7 @@ static HW_HOST_FUNCTION(hw_display_call_get)
     uint32_t id = 0U;
     int found = hw_driver_handle_get(&hw_display_driver, handle, &id);
     uint32_t value = 0U;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     HW_ABI_UNUSED();
 
     if (!found)
@@ -524,7 +523,7 @@ static HW_HOST_FUNCTION(hw_display_call_get)
         HW_HOST_RETURN(-WR_EBADH);
     }
     status = hw_display_get(id, property, &value);
-    HW_HOST_RETURN(status == HW_STATUS_OK ? (int32_t)(value & 0x7FFFFFFFU) : hw_abi_error(status));
+    HW_HOST_RETURN(status == 0 ? (int32_t)(value & 0x7FFFFFFFU) : hw_abi_error(status));
 }
 
 static HW_HOST_FUNCTION(hw_display_call_write)
@@ -541,7 +540,7 @@ static HW_HOST_FUNCTION(hw_display_call_write)
     uint32_t id = 0U;
     int found = hw_driver_handle_get(&hw_display_driver, handle, &id);
     HwGuestBuffer pixels;
-    HwStatus status = HW_STATUS_OK;
+    int status = 0;
     HW_ABI_UNUSED();
 
     if (!found)
@@ -549,7 +548,7 @@ static HW_HOST_FUNCTION(hw_display_call_write)
         HW_HOST_RETURN(-WR_EBADH);
     }
     status = hw_host_buffer_open(&pixels, pixels_address, length, HW_GUEST_IN);
-    if (status != HW_STATUS_OK)
+    if (status != 0)
     {
         HW_HOST_RETURN(HW_GUEST_BUFFER_ERROR(status));
     }
@@ -636,18 +635,18 @@ const HwDriver hw_display_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static WmResult hw_display_port_attach(const WmPart* part)
+static int hw_display_port_attach(const WmPart* part)
 {
     return hw_part_result(hw_display_port_set((const HwDisplayPort*)part));
 }
 
-static WmResult hw_display_port_detach(const WmPart* part)
+static int hw_display_port_detach(const WmPart* part)
 {
     (void)part;
     return hw_part_result(hw_display_port_set(NULL));
 }
 
-static WmResult hw_display_part_attach(const WmPart* part)
+static int hw_display_part_attach(const WmPart* part)
 {
     const HwDisplay* p = (const HwDisplay*)part;
     return hw_part_result(hw_display_add(p->name, p->display, p->info));

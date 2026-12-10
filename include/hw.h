@@ -17,43 +17,22 @@
 extern "C" {
 #endif
 
-/* Results of the calls below; the operating system uses the same values. */
-typedef enum HwStatus
+/*
+ * Results (wasm-rtos-vm decision 37): every call here returns an int, 0 or
+ * a negative code of wm.h (-WM_E...), the same codes the kernel and the
+ * engine give; why in wm_last_reason(). The devices' own reasons are
+ * 0x1000 on, listed in hw_reasons.def; their texts are the part
+ * hw_error_texts.
+ */
+enum
 {
-    HW_STATUS_OK = 0,
-    HW_STATUS_ERROR,
-    HW_STATUS_INVALID_ARGUMENT,
-    HW_STATUS_OUT_OF_MEMORY,
-    HW_STATUS_WASM_ERROR,
-    HW_STATUS_TASK_DEAD,
-    HW_STATUS_TASK_NOT_FOUND,
-    HW_STATUS_NO_READY_TASKS,
-    HW_STATUS_BUFFER_TOO_SMALL,
-    HW_STATUS_UNSUPPORTED,
-    HW_STATUS_OUT_OF_BOUNDS,
-    HW_STATUS_QUEUE_FULL,
-    HW_STATUS_QUEUE_EMPTY,
-    HW_STATUS_QUEUE_NOT_FOUND,
-    HW_STATUS_TIMEOUT,
-    HW_STATUS_BUSY,
-    HW_STATUS_NOT_OWNER,
-    HW_STATUS_MUTEX_NOT_FOUND,
-    HW_STATUS_SEMAPHORE_FULL,
-    HW_STATUS_SEMAPHORE_NOT_FOUND,
-    HW_STATUS_EVENT_GROUP_NOT_FOUND,
-    HW_STATUS_TIMER_NOT_FOUND,
-    HW_STATUS_ABORTED,
-    HW_STATUS_NOT_WAITING,
-    HW_STATUS_LIMIT_REACHED,
-    HW_STATUS_FILE_NOT_FOUND,
-    HW_STATUS_NOT_A_DIRECTORY,
-    HW_STATUS_IS_A_DIRECTORY,
-    HW_STATUS_READ_ONLY,
-    HW_STATUS_END_OF_DIRECTORY,
-    HW_STATUS_NACK,
-    HW_STATUS_BUS_ERROR,
-    HW_STATUS_PENDING
-} HwStatus;
+    HW_REASON_BASE = 0x1000,
+#define WM_REASON(name, code, text) HW_REASON_##name,
+#include "hw_reasons.def"
+#undef WM_REASON
+    HW_REASON_END
+};
+extern const WmReasonTexts hw_error_texts;
 
 /* A timeout that never ends. */
 #define HW_WAIT_FOREVER UINT32_MAX
@@ -102,9 +81,9 @@ typedef struct HwGpioPort
 {
     WmPart part;   /* hw_gpio_port */
     void* context;
-    HwStatus (*configure)(void* context, uint32_t pin, uint32_t flags);
-    HwStatus (*write)(void* context, uint32_t pin, uint8_t level);
-    HwStatus (*read)(void* context, uint32_t pin, uint8_t* out_level);
+    int (*configure)(void* context, uint32_t pin, uint32_t flags);
+    int (*write)(void* context, uint32_t pin, uint8_t level);
+    int (*read)(void* context, uint32_t pin, uint8_t* out_level);
 } HwGpioPort;
 /* A pin of the board, under the name programs open it by (kind hw_pin). */
 typedef struct HwPin
@@ -187,7 +166,7 @@ typedef struct HwDisplayInfo
 /*
  * write puts a rectangle of pixels on the display; pixels is valid only
  * during the call. fill paints a rectangle one color (a pixel value in
- * format); without it, or when it returns HW_STATUS_UNSUPPORTED for that
+ * format); without it, or when it returns -WM_EUNSUPPORTED for that
  * display or format, the library writes rows. flush makes everything written
  * visible: a port that buffers (e-paper, a frame it sends whole) shows it
  * now; one that writes the panel directly may leave it NULL.
@@ -196,12 +175,12 @@ typedef struct HwDisplayPort
 {
     WmPart part;   /* hw_display_port */
     void* context;
-    HwStatus (*write)(void* context, uint32_t display, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+    int (*write)(void* context, uint32_t display, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
                       uint32_t format, const void* pixels, uint32_t size);
-    HwStatus (*fill)(void* context, uint32_t display, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+    int (*fill)(void* context, uint32_t display, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
                      uint32_t format, uint32_t color);
-    HwStatus (*flush)(void* context, uint32_t display);
-    HwStatus (*set_brightness)(void* context, uint32_t display, uint8_t level);
+    int (*flush)(void* context, uint32_t display);
+    int (*set_brightness)(void* context, uint32_t display, uint8_t level);
 } HwDisplayPort;
 typedef struct HwDisplay
 {
@@ -266,16 +245,16 @@ typedef struct HwInput
 extern const WmPartKind hw_input;
 
 /* A key or button went down (1) or up (0). */
-HwStatus hw_input_key(uint32_t device, uint32_t code, uint8_t down);
+int hw_input_key(uint32_t device, uint32_t code, uint8_t down);
 /* steps detents on axis code (REL_*), positive clockwise. */
-HwStatus hw_input_rotate(uint32_t device, uint32_t code, int32_t steps);
+int hw_input_rotate(uint32_t device, uint32_t code, int32_t steps);
 /* Contact contact touched (HW_INPUT_TOUCH_DOWN), moved, or lifted at x, y. */
 #define HW_INPUT_TOUCH_UP   0U
 #define HW_INPUT_TOUCH_DOWN 1U
 #define HW_INPUT_TOUCH_MOVE 2U
-HwStatus hw_input_touch(uint32_t device, uint32_t contact, uint32_t phase, uint32_t x, uint32_t y);
+int hw_input_touch(uint32_t device, uint32_t contact, uint32_t phase, uint32_t x, uint32_t y);
 /* Text a keyboard produced, one Unicode code point, besides its key events. */
-HwStatus hw_input_text(uint32_t device, uint32_t code_point);
+int hw_input_text(uint32_t device, uint32_t code_point);
 /* The id of the task that owns a device, 0 when it is free or unknown. */
 uint32_t hw_input_get_owner(uint32_t device);
 
@@ -290,13 +269,13 @@ uint32_t hw_input_get_owner(uint32_t device);
  * bytes never mix with another's.
  *
  * A port may work in the background (DMA): transaction starts the transfer
- * and returns HW_STATUS_PENDING, and the port reports the end with
+ * and returns -WM_EINPROGRESS, and the port reports the end with
  * hw_bus_complete. Only the calling program waits meanwhile; the others
  * run. Until then the ops array and every buffer stay valid and untouched by
  * the library: the program is not swapped out, and before it is paused,
  * cancelled or ended the library calls finish, which returns only once the
  * transfer is over and reported. A port that never returns
- * HW_STATUS_PENDING may leave finish NULL.
+ * -WM_EINPROGRESS may leave finish NULL.
  */
 #ifndef HW_BUS_MAX_OPS
 #define HW_BUS_MAX_OPS 16U
@@ -345,9 +324,9 @@ typedef struct HwOneWireOp
  * I2C: ops in order, a repeated start where a read follows a write or a
  * write follows a read, a stop at the end. Adjacent ops of the same kind
  * continue without a start. No ops: just the address, to see whether a
- * device answers. Return HW_STATUS_NACK when the address or a byte is not
- * acknowledged, HW_STATUS_BUS_ERROR for a lost arbitration or a stuck bus,
- * HW_STATUS_TIMEOUT when a device stretches the clock too long.
+ * device answers. Return -WM_ENACK when the address or a byte is not
+ * acknowledged, -WM_EBUS for a lost arbitration or a stuck bus,
+ * -WM_ETIMEOUT when a device stretches the clock too long.
  */
 #ifndef HW_I2C_MAX_BUSES
 #define HW_I2C_MAX_BUSES 2U
@@ -361,7 +340,7 @@ typedef struct HwI2cPort
 {
     WmPart part;   /* hw_i2c_port */
     void* context;
-    HwStatus (*transaction)(void* context, uint32_t bus, uint32_t address, uint32_t frequency_hz,
+    int (*transaction)(void* context, uint32_t bus, uint32_t address, uint32_t frequency_hz,
                             const HwI2cOp* ops, uint32_t count);
     void (*finish)(void* context, uint32_t bus);
 } HwI2cPort;
@@ -399,7 +378,7 @@ typedef struct HwSpiPort
 {
     WmPart part;   /* hw_spi_port */
     void* context;
-    HwStatus (*transaction)(void* context, uint32_t bus, uint32_t mode, uint32_t frequency_hz,
+    int (*transaction)(void* context, uint32_t bus, uint32_t mode, uint32_t frequency_hz,
                             const HwSpiOp* ops, uint32_t count);
     void (*finish)(void* context, uint32_t bus);
 } HwSpiPort;
@@ -418,7 +397,7 @@ uint32_t hw_spi_get_owner(uint32_t bus, uint32_t cs_pin);
 /*
  * 1-Wire: one data line with a pull-up, devices told apart by a 64-bit ROM
  * code (family code in the low byte, CRC in the high one). Ops in order:
- *   RESET       a reset pulse; HW_STATUS_NACK when no device answers with a
+ *   RESET       a reset pulse; -WM_ENACK when no device answers with a
  *               presence pulse
  *   WRITE/READ  bytes, least significant bit first; a read sends 1 slots
  *   WRITE_BITS/READ_BITS  single time slots: length bits, packed least
@@ -427,7 +406,7 @@ uint32_t hw_spi_get_owner(uint32_t bus, uint32_t cs_pin);
  *               pull-up (parasite-powered devices converting or copying)
  *               for length milliseconds; 0 keeps it high until the next
  *               transaction on the bus (POWER 0 comes last). Ports that
- *               cannot drive the line return HW_STATUS_UNSUPPORTED.
+ *               cannot drive the line return -WM_EUNSUPPORTED.
  * A transaction without ops only ends a strong pull-up left on.
  *
  * For a program's device the library sends RESET and the ROM command (match
@@ -436,7 +415,7 @@ uint32_t hw_spi_get_owner(uint32_t bus, uint32_t cs_pin);
  * complement, writes the bit chosen (that bit when they differ, direction
  * when both are 0) and returns bit 0 = the bit, bit 1 = the complement,
  * bit 2 = the direction written. Without it the library searches with bit
- * ops. A search runs at once: a port returning HW_STATUS_PENDING is
+ * ops. A search runs at once: a port returning -WM_EINPROGRESS is
  * finished on the spot.
  */
 #ifndef HW_ONEWIRE_MAX_BUSES
@@ -454,8 +433,8 @@ typedef struct HwOneWirePort
 {
     WmPart part;   /* hw_onewire_port */
     void* context;
-    HwStatus (*transaction)(void* context, uint32_t bus, const HwOneWireOp* ops, uint32_t count);
-    HwStatus (*triplet)(void* context, uint32_t bus, uint8_t direction, uint8_t* out_bits);
+    int (*transaction)(void* context, uint32_t bus, const HwOneWireOp* ops, uint32_t count);
+    int (*triplet)(void* context, uint32_t bus, uint8_t direction, uint8_t* out_bits);
     void (*finish)(void* context, uint32_t bus);
 } HwOneWirePort;
 /* A 1-Wire bus on a pin, named after it: "gpio4". */
@@ -493,7 +472,7 @@ typedef struct HwBusTrace
     uint32_t frequency_hz;
     const void* ops;        /* const HwI2cOp*, const HwSpiOp* or const HwOneWireOp* */
     uint32_t count;
-    HwStatus status;
+    int status;
 } HwBusTrace;
 
 typedef void (*HwBusTraceFunction)(void* context, const HwBusTrace* trace);
@@ -507,13 +486,13 @@ typedef struct HwBusTracer
 extern const WmPartKind hw_bus_tracer;
 
 /*
- * The end of a transfer a port started with HW_STATUS_PENDING, with its
+ * The end of a transfer a port started with -WM_EINPROGRESS, with its
  * result (kind is HW_BUS_I2C, HW_BUS_SPI or HW_BUS_ONEWIRE). Safe to call
  * from an interrupt handler: it only records the result; the next
  * The next scheduling decision (or finish) delivers it to the waiting program. With a tickless clock, wake the
  * scheduler afterwards as for hw_gpio_edge.
  */
-void hw_bus_complete(uint32_t kind, uint32_t bus, HwStatus status);
+void hw_bus_complete(uint32_t kind, uint32_t bus, int status);
 /* Whether a background transfer is in progress on a bus. */
 uint8_t hw_bus_is_busy(uint32_t kind, uint32_t bus);
 
@@ -521,7 +500,7 @@ uint8_t hw_bus_is_busy(uint32_t kind, uint32_t bus);
  * Analog inputs, registered under the device profile's names ("a0",
  * "battery"). Reading changes nothing, so programs share a channel. read
  * returns the converter's raw value; read_mv, when the port has one, a
- * calibrated voltage. Without it, or when it returns HW_STATUS_UNSUPPORTED
+ * calibrated voltage. Without it, or when it returns -WM_EUNSUPPORTED
  * for a channel, the library scales the raw value.
  */
 #ifndef HW_ADC_MAX
@@ -539,8 +518,8 @@ typedef struct HwAdcPort
 {
     WmPart part;   /* hw_adc_port */
     void* context;
-    HwStatus (*read)(void* context, uint32_t channel, uint32_t* out_raw);
-    HwStatus (*read_mv)(void* context, uint32_t channel, uint32_t* out_mv);
+    int (*read)(void* context, uint32_t channel, uint32_t* out_raw);
+    int (*read_mv)(void* context, uint32_t channel, uint32_t* out_mv);
 } HwAdcPort;
 typedef struct HwAdcChannel
 {
@@ -578,8 +557,8 @@ typedef struct HwDacPort
 {
     WmPart part;   /* hw_dac_port */
     void* context;
-    HwStatus (*start)(void* context, uint32_t channel);
-    HwStatus (*write)(void* context, uint32_t channel, uint32_t raw);
+    int (*start)(void* context, uint32_t channel);
+    int (*write)(void* context, uint32_t channel, uint32_t raw);
     void (*stop)(void* context, uint32_t channel);
 } HwDacPort;
 /* Under its pin's GPIO name ("gpio25"), the library takes the pin while a program uses it. */
@@ -600,7 +579,7 @@ uint32_t hw_dac_get_owner(uint32_t channel);
  * the pin as it would through gpio; closing gives it back as an input.
  * Duty is 0 (always low) to 65535 (always high) on the pin; the library has
  * already applied the board's and the program's inversion. A port without a
- * free channel or timer for the pin returns HW_STATUS_LIMIT_REACHED; it may
+ * free channel or timer for the pin returns -WM_ELIMIT; it may
  * round the frequency and reports the one it set.
  */
 #define HW_PWM_DUTY_MAX 65535U
@@ -609,9 +588,9 @@ typedef struct HwPwmPort
 {
     WmPart part;   /* hw_pwm_port */
     void* context;
-    HwStatus (*start)(void* context, uint32_t pin, uint32_t frequency_hz, uint32_t duty, uint32_t* out_frequency_hz);
-    HwStatus (*set_duty)(void* context, uint32_t pin, uint32_t duty);
-    HwStatus (*set_frequency)(void* context, uint32_t pin, uint32_t frequency_hz, uint32_t* out_frequency_hz);
+    int (*start)(void* context, uint32_t pin, uint32_t frequency_hz, uint32_t duty, uint32_t* out_frequency_hz);
+    int (*set_duty)(void* context, uint32_t pin, uint32_t duty);
+    int (*set_frequency)(void* context, uint32_t pin, uint32_t frequency_hz, uint32_t* out_frequency_hz);
     void (*stop)(void* context, uint32_t pin);
 } HwPwmPort;
 extern const WmPartKind hw_pwm_port;
@@ -644,9 +623,9 @@ typedef struct HwUartPort
 {
     WmPart part;   /* hw_uart_port */
     void* context;
-    HwStatus (*configure)(void* context, uint32_t uart, uint32_t baud, uint32_t format, uint32_t* out_baud);
+    int (*configure)(void* context, uint32_t uart, uint32_t baud, uint32_t format, uint32_t* out_baud);
     /* Takes up to size bytes into the port's own buffer; how many in *out_written. */
-    HwStatus (*write)(void* context, uint32_t uart, const uint8_t* data, uint32_t size, uint32_t* out_written);
+    int (*write)(void* context, uint32_t uart, const uint8_t* data, uint32_t size, uint32_t* out_written);
     /* The port stops receiving: the program closed the port. May be NULL. */
     void (*close)(void* context, uint32_t uart);
 } HwUartPort;
@@ -714,11 +693,11 @@ typedef struct HwCounterPort
 {
     WmPart part;   /* hw_counter_port */
     void* context;
-    HwStatus (*start)(void* context, uint32_t unit, uint32_t mode, uint32_t filter_ns, uint32_t* out_filter_ns);
-    HwStatus (*read)(void* context, uint32_t unit, int32_t* out_count);
-    HwStatus (*write)(void* context, uint32_t unit, int32_t count);
+    int (*start)(void* context, uint32_t unit, uint32_t mode, uint32_t filter_ns, uint32_t* out_filter_ns);
+    int (*read)(void* context, uint32_t unit, int32_t* out_count);
+    int (*write)(void* context, uint32_t unit, int32_t count);
     /* May be NULL. */
-    HwStatus (*watch)(void* context, uint32_t unit, int32_t low, int32_t high);
+    int (*watch)(void* context, uint32_t unit, int32_t low, int32_t high);
     void (*stop)(void* context, uint32_t unit);
 } HwCounterPort;
 typedef struct HwCounter
@@ -744,12 +723,12 @@ uint32_t hw_counter_get_owner(uint32_t unit);
  * An item is 32 bits: HW_PULSE_HIGH for the level, the low 31 bits the time
  * in nanoseconds. The port rounds to its resolution.
  *
- * send, send_bits and receive may return HW_STATUS_PENDING and report the
+ * send, send_bits and receive may return -WM_EINPROGRESS and report the
  * end with hw_pulse_complete; meanwhile the items and data stay valid and
  * belong to the port, exactly as for background bus transfers, and finish
  * must end the work at once. receive writes captured items into the
  * program's buffer: it starts at the first edge, ends after idle_ns without
- * one or when the buffer is full, and fails with HW_STATUS_TIMEOUT when no
+ * one or when the buffer is full, and fails with -WM_ETIMEOUT when no
  * edge comes within timeout_ms (the port times it, so the buffer is never
  * left to it after the library has moved on).
  */
@@ -765,18 +744,18 @@ typedef struct HwPulsePort
 {
     WmPart part;   /* hw_pulse_port */
     void* context;
-    /* The pin's direction and idle level; HW_STATUS_LIMIT_REACHED when no channel is free. */
-    HwStatus (*configure)(void* context, uint32_t pin, uint32_t flags);
+    /* The pin's direction and idle level; -WM_ELIMIT when no channel is free. */
+    int (*configure)(void* context, uint32_t pin, uint32_t flags);
     /* carrier_hz 0: plain levels; otherwise high items are that carrier (infrared). */
-    HwStatus (*send)(void* context, uint32_t pin, const uint32_t* items, uint32_t count, uint32_t carrier_hz);
+    int (*send)(void* context, uint32_t pin, const uint32_t* items, uint32_t count, uint32_t carrier_hz);
     /*
      * Bytes, most significant bit first: a 0 bit is timing[0] ns high then
      * timing[1] ns low, a 1 bit timing[2] high then timing[3] low. May be
      * NULL: programs then get -WR_EUNSUPPORTED.
      */
-    HwStatus (*send_bits)(void* context, uint32_t pin, const uint8_t* data, uint32_t length, const uint32_t timing[4]);
+    int (*send_bits)(void* context, uint32_t pin, const uint8_t* data, uint32_t length, const uint32_t timing[4]);
     /* May be NULL when no pin can capture. Done at once: the items written in *out_count. */
-    HwStatus (*receive)(void* context, uint32_t pin, uint32_t* items, uint32_t max, uint32_t idle_ns,
+    int (*receive)(void* context, uint32_t pin, uint32_t* items, uint32_t max, uint32_t idle_ns,
                         uint32_t timeout_ms, uint32_t* out_count);
     void (*finish)(void* context, uint32_t pin);
     /* The pin goes back to the library: stop and free its channel. */
@@ -787,10 +766,10 @@ typedef struct HwPulsePort
 extern const WmPartKind hw_pulse_port;
 
 /*
- * The end of work a port started with HW_STATUS_PENDING: its result and,
+ * The end of work a port started with -WM_EINPROGRESS: its result and,
  * for receive, how many items it wrote. Safe in an interrupt handler.
  */
-void hw_pulse_complete(uint32_t pin, HwStatus status, uint32_t count);
+void hw_pulse_complete(uint32_t pin, int status, uint32_t count);
 
 /*
  * The devices as parts (wm.h, decision 35 of the engine): a board lists its
