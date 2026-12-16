@@ -330,22 +330,22 @@ const HwDriver hw_i2c_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static int hw_i2c_port_attach(const WmPart* part)
+static int hw_i2c_port_attach(WmEngine* engine, const WmPart* part)
 {
-    return hw_part_result(hw_i2c_port_set((const HwI2cPort*)part));
+    return hw_part_result(engine, hw_i2c_port_set((const HwI2cPort*)part));
 }
 
-static int hw_i2c_port_detach(const WmPart* part)
+/* Only the port this part set: one attached since stays. */
+static int hw_i2c_port_detach(WmEngine* engine, const WmPart* part)
 {
-    (void)part;
-    return hw_part_result(hw_i2c_port_set(NULL));
+    return g_i2c_port == (const HwI2cPort*)part ? hw_part_result(engine, hw_i2c_port_set(NULL)) : 0;
 }
 
-static int hw_i2c_bus_part_attach(const WmPart* part)
+static int hw_i2c_bus_part_attach(WmEngine* engine, const WmPart* part)
 {
     const HwI2cBus* p = (const HwI2cBus*)part;
-    return hw_part_result(hw_i2c_add_bus(p->name, p->bus, p->frequency_hz));
+    return hw_part_result(engine, hw_i2c_add_bus(p->name, p->bus, p->frequency_hz));
 }
 
-const WmPartKind hw_i2c_port = {"i2c port", hw_i2c_port_attach, hw_i2c_port_detach, 0};
-const WmPartKind hw_i2c_bus = {"i2c bus", hw_i2c_bus_part_attach, NULL, 0};
+const WmPartKind hw_i2c_port = {"i2c port", hw_i2c_port_attach, hw_i2c_port_detach, 0, 1};
+const WmPartKind hw_i2c_bus = {"i2c bus", hw_i2c_bus_part_attach, NULL, 0, 1};

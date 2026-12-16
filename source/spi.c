@@ -407,22 +407,22 @@ const HwDriver hw_spi_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static int hw_spi_port_attach(const WmPart* part)
+static int hw_spi_port_attach(WmEngine* engine, const WmPart* part)
 {
-    return hw_part_result(hw_spi_port_set((const HwSpiPort*)part));
+    return hw_part_result(engine, hw_spi_port_set((const HwSpiPort*)part));
 }
 
-static int hw_spi_port_detach(const WmPart* part)
+/* Only the port this part set: one attached since stays. */
+static int hw_spi_port_detach(WmEngine* engine, const WmPart* part)
 {
-    (void)part;
-    return hw_part_result(hw_spi_port_set(NULL));
+    return g_spi_port == (const HwSpiPort*)part ? hw_part_result(engine, hw_spi_port_set(NULL)) : 0;
 }
 
-static int hw_spi_bus_part_attach(const WmPart* part)
+static int hw_spi_bus_part_attach(WmEngine* engine, const WmPart* part)
 {
     const HwSpiBus* p = (const HwSpiBus*)part;
-    return hw_part_result(hw_spi_add_bus(p->name, p->bus, p->max_hz));
+    return hw_part_result(engine, hw_spi_add_bus(p->name, p->bus, p->max_hz));
 }
 
-const WmPartKind hw_spi_port = {"spi port", hw_spi_port_attach, hw_spi_port_detach, 0};
-const WmPartKind hw_spi_bus = {"spi bus", hw_spi_bus_part_attach, NULL, 0};
+const WmPartKind hw_spi_port = {"spi port", hw_spi_port_attach, hw_spi_port_detach, 0, 1};
+const WmPartKind hw_spi_bus = {"spi bus", hw_spi_bus_part_attach, NULL, 0, 1};

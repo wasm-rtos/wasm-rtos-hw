@@ -2,7 +2,9 @@
  * The simple host's test: the interpreter (wasm-rtos-vm), the devices and
  * single/hw_host_single.c, no kernel, run blink.c in slices of fuel. Its
  * pins are pretend, and the button is pressed once while the program waits
- * for it. The same system, explained, is the mini OS of wasm-rtos-examples.
+ * for it. A port attached alone and detached after the board's leaves the
+ * board's in place. The same system, explained, is the mini OS of
+ * wasm-rtos-examples.
  *
  * Built with the devices (source/), single/hw_host_single.c and the
  * interpreter's source/wm_*.c, -I include and the interpreter's include/,
@@ -41,6 +43,16 @@ static int pin_write(void* context, uint32_t pin, uint8_t level)
     if (pin == LED && level && !g_levels[pin])
         ++g_led_on;
     g_levels[pin] = level;
+    return 0;
+}
+
+/* A port attached alone before the board's, then detached: it must not take the board's port with it. */
+static unsigned g_stale_writes;
+
+static int stale_write(void* context, uint32_t pin, uint8_t level)
+{
+    (void)context, (void)pin, (void)level;
+    ++g_stale_writes;
     return 0;
 }
 
@@ -97,6 +109,7 @@ static int resolve(void* context, const char* module, uint32_t module_length, co
 int main(void)
 {
     static const HwGpioPort gpio = {&hw_gpio_port, NULL, pin_configure, pin_write, pin_read};
+    static const HwGpioPort stale = {&hw_gpio_port, NULL, NULL, stale_write, pin_read};
     static const HwPin led = {&hw_pin, "led", LED, HW_GPIO_CAN_OUTPUT, 0};
     static const HwPin button = {&hw_pin, "button", BUTTON, HW_GPIO_CAN_INPUT | HW_GPIO_CAN_PULL_UP | HW_GPIO_CAN_EDGES, 0};
     /* The board as parts: the port before its pins. */
@@ -112,7 +125,8 @@ int main(void)
     unsigned long slices = 0;
 
     hw_single_init(now_ms, idle);
-    if ((r = wm_parts_attach(board, WM_COUNT(board))))
+    if ((r = wm_part_attach(&stale.part)) || (r = wm_parts_attach(board, WM_COUNT(board))) ||
+        (r = wm_part_detach(&stale.part)))
     {
         printf("part %s: %s (%d)\n", (*wm_part_failed())->name, wm_reason_text(wm_last_reason()), r);
         return 1;
@@ -143,5 +157,5 @@ int main(void)
     wm_parts_detach_all();
     hw_single_shutdown();
     wm_wasi_free();
-    return r != 0 || (int)result != 1 || g_led_on != 5;
+    return r != 0 || (int)result != 1 || g_led_on != 5 || g_stale_writes != 0;
 }

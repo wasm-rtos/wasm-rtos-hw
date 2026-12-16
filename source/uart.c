@@ -692,22 +692,22 @@ const HwDriver hw_uart_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static int hw_uart_port_attach(const WmPart* part)
+static int hw_uart_port_attach(WmEngine* engine, const WmPart* part)
 {
-    return hw_part_result(hw_uart_port_set((const HwUartPort*)part));
+    return hw_part_result(engine, hw_uart_port_set((const HwUartPort*)part));
 }
 
-static int hw_uart_port_detach(const WmPart* part)
+/* Only the port this part set: one attached since stays. */
+static int hw_uart_port_detach(WmEngine* engine, const WmPart* part)
 {
-    (void)part;
-    return hw_part_result(hw_uart_port_set(NULL));
+    return g_uart_port == (const HwUartPort*)part ? hw_part_result(engine, hw_uart_port_set(NULL)) : 0;
 }
 
-static int hw_uart_part_attach(const WmPart* part)
+static int hw_uart_part_attach(WmEngine* engine, const WmPart* part)
 {
     const HwUart* p = (const HwUart*)part;
-    return hw_part_result(hw_uart_add(p->name, p->number, p->max_baud));
+    return hw_part_result(engine, hw_uart_add(p->name, p->number, p->max_baud));
 }
 
-const WmPartKind hw_uart_port = {"uart port", hw_uart_port_attach, hw_uart_port_detach, 0};
-const WmPartKind hw_uart = {"uart", hw_uart_part_attach, NULL, 0};
+const WmPartKind hw_uart_port = {"uart port", hw_uart_port_attach, hw_uart_port_detach, 0, 1};
+const WmPartKind hw_uart = {"uart", hw_uart_part_attach, NULL, 0, 1};

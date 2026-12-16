@@ -13,8 +13,6 @@ enum
 #include "../include/hw_reasons.def"
 #undef WM_REASON
 };
-/* Fails with a reason of hw_reasons.def: wm_fail with its code, -code returned. */
-#define HW_FAIL(name) wm_fail(HW_CODE_OF_##name, HW_REASON_##name)
 /* A driver cannot save now, for a reason of hw_reasons.def. */
 #define HW_REFUSE(stream, name) hw_host_system_refuse((stream), HW_CODE_OF_##name, HW_REASON_##name)
 
@@ -93,8 +91,8 @@ int hw_driver_add(const HwDriver* driver);
 /* Every finished bus transaction to function; NULL stops tracing (bus.c, the kind hw_bus_tracer). */
 void hw_bus_trace_set(HwBusTraceFunction function, void* context);
 
-/* A setup call's status as a part's result (hw_driver.c). */
-int hw_part_result(int status);
+/* A setup call's status as a part's result, failing in engine (hw_driver.c). */
+int hw_part_result(WmEngine* engine, int status);
 
 /* ---- GPIO for programs (gpio.c) -------------------------------------------- */
 

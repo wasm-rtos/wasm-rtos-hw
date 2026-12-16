@@ -635,22 +635,22 @@ const HwDriver hw_display_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static int hw_display_port_attach(const WmPart* part)
+static int hw_display_port_attach(WmEngine* engine, const WmPart* part)
 {
-    return hw_part_result(hw_display_port_set((const HwDisplayPort*)part));
+    return hw_part_result(engine, hw_display_port_set((const HwDisplayPort*)part));
 }
 
-static int hw_display_port_detach(const WmPart* part)
+/* Only the port this part set: one attached since stays. */
+static int hw_display_port_detach(WmEngine* engine, const WmPart* part)
 {
-    (void)part;
-    return hw_part_result(hw_display_port_set(NULL));
+    return g_display_port == (const HwDisplayPort*)part ? hw_part_result(engine, hw_display_port_set(NULL)) : 0;
 }
 
-static int hw_display_part_attach(const WmPart* part)
+static int hw_display_part_attach(WmEngine* engine, const WmPart* part)
 {
     const HwDisplay* p = (const HwDisplay*)part;
-    return hw_part_result(hw_display_add(p->name, p->display, p->info));
+    return hw_part_result(engine, hw_display_add(p->name, p->display, p->info));
 }
 
-const WmPartKind hw_display_port = {"display port", hw_display_port_attach, hw_display_port_detach, 0};
-const WmPartKind hw_display = {"display", hw_display_part_attach, NULL, 0};
+const WmPartKind hw_display_port = {"display port", hw_display_port_attach, hw_display_port_detach, 0, 1};
+const WmPartKind hw_display = {"display", hw_display_part_attach, NULL, 0, 1};

@@ -234,8 +234,10 @@ that implements the same functions and calls `hw_drivers_poll` before each
 scheduling decision (and the other `hw_drivers_*` when its clock moves, a
 task ends and at shutdown) gets every device and port here as they are.
 
-The wasm-rtos kernel's device imports are bound by `hw_driver_resolve`
-(a `WmResolver`): a host chains it after its own calls. Handles are the
+Device imports are bound by `hw_driver_resolve` (a `WmResolver` on the
+default engine): a host chains it after its own calls. Listed as a part,
+`hw_driver_imports` binds them instead through `wm_host_imports_resolve`,
+each call made in the engine of the program's store. Handles are the
 host's (`hw_host_handle_*`), and `handle.close` and `wait.any` are the
 host's calls too, since they take any handle.
 
@@ -256,3 +258,11 @@ A port's interrupt handler calls the library (`hw_gpio_edge`,
 `source/hw_isr.h`: C11 atomics where the compiler has them, a section with
 interrupts off on AVR. A port with another way to keep its handlers out
 defines `HW_ISR_ENTER()` and `HW_ISR_EXIT()`.
+
+## Registry lifetime
+
+The driver registry holds the installed drivers and the host functions
+created while resolving their calls. Its shutdown releases those
+functions before shutting the drivers down. Bus kinds and the trace
+callback belong to the bus registry. Detaching a trace part clears the
+trace only if that part's callback and context are current.
