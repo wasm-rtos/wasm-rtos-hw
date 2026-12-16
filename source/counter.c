@@ -680,22 +680,22 @@ const HwDriver hw_counter_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static int hw_counter_port_attach(const WmPart* part)
+static int hw_counter_port_attach(WmEngine* engine, const WmPart* part)
 {
-    return hw_part_result(hw_counter_port_set((const HwCounterPort*)part));
+    return hw_part_result(engine, hw_counter_port_set((const HwCounterPort*)part));
 }
 
-static int hw_counter_port_detach(const WmPart* part)
+/* Only the port this part set: one attached since stays. */
+static int hw_counter_port_detach(WmEngine* engine, const WmPart* part)
 {
-    (void)part;
-    return hw_part_result(hw_counter_port_set(NULL));
+    return g_counter_port == (const HwCounterPort*)part ? hw_part_result(engine, hw_counter_port_set(NULL)) : 0;
 }
 
-static int hw_counter_part_attach(const WmPart* part)
+static int hw_counter_part_attach(WmEngine* engine, const WmPart* part)
 {
     const HwCounter* p = (const HwCounter*)part;
-    return hw_part_result(hw_counter_add(p->name, p->unit, p->info));
+    return hw_part_result(engine, hw_counter_add(p->name, p->unit, p->info));
 }
 
-const WmPartKind hw_counter_port = {"counter port", hw_counter_port_attach, hw_counter_port_detach, 0};
-const WmPartKind hw_counter = {"counter", hw_counter_part_attach, NULL, 0};
+const WmPartKind hw_counter_port = {"counter port", hw_counter_port_attach, hw_counter_port_detach, 0, 1};
+const WmPartKind hw_counter = {"counter", hw_counter_part_attach, NULL, 0, 1};

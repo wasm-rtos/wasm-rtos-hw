@@ -54,6 +54,17 @@ jobs:
             main.c ../../source/*.c ../../single/*.c "$RUNNER_TEMP"/vm/source/wm_*.c -lm -o "$RUNNER_TEMP/single"
           "$RUNNER_TEMP/single"
 
+      # The devices' imports bound in each engine's own memory (hw_driver_imports), with one engine and with several.
+      - name: Device imports in engines
+        run: |
+          cd test/imports
+          for mode in "" "-DWM_STORE_BYTES=1"; do
+            cc -std=c11 -D_POSIX_C_SOURCE=200809L -O1 -g -fsanitize=address,undefined -Wall -Wextra -Werror \
+              -Wno-unused-parameter -DHW_HAS_SYSTEM=0 $mode -I"$RUNNER_TEMP/vm/include" -I../../include \
+              main.c ../../source/*.c ../../single/*.c "$RUNNER_TEMP"/vm/source/wm_*.c -lm -o "$RUNNER_TEMP/imports"
+            "$RUNNER_TEMP/imports"
+          done
+
       # AVR has no 32-bit atomics: the devices and the simple host build there (source/hw_isr.h).
       - name: Build for an ATmega328P
         run: |

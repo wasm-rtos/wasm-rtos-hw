@@ -828,22 +828,22 @@ const HwDriver hw_gpio_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static int hw_gpio_port_attach(const WmPart* part)
+static int hw_gpio_port_attach(WmEngine* engine, const WmPart* part)
 {
-    return hw_part_result(hw_gpio_port_set((const HwGpioPort*)part));
+    return hw_part_result(engine, hw_gpio_port_set((const HwGpioPort*)part));
 }
 
-static int hw_gpio_port_detach(const WmPart* part)
+/* Only the port this part set: one attached since stays. */
+static int hw_gpio_port_detach(WmEngine* engine, const WmPart* part)
 {
-    (void)part;
-    return hw_part_result(hw_gpio_port_set(NULL));
+    return g_gpio_port == (const HwGpioPort*)part ? hw_part_result(engine, hw_gpio_port_set(NULL)) : 0;
 }
 
-static int hw_pin_part_attach(const WmPart* part)
+static int hw_pin_part_attach(WmEngine* engine, const WmPart* part)
 {
     const HwPin* p = (const HwPin*)part;
-    return hw_part_result(hw_gpio_add_pin(p->name, p->pin, p->capabilities, p->options));
+    return hw_part_result(engine, hw_gpio_add_pin(p->name, p->pin, p->capabilities, p->options));
 }
 
-const WmPartKind hw_gpio_port = {"gpio port", hw_gpio_port_attach, hw_gpio_port_detach, 0};
-const WmPartKind hw_pin = {"pin", hw_pin_part_attach, NULL, 0};
+const WmPartKind hw_gpio_port = {"gpio port", hw_gpio_port_attach, hw_gpio_port_detach, 0, 1};
+const WmPartKind hw_pin = {"pin", hw_pin_part_attach, NULL, 0, 1};

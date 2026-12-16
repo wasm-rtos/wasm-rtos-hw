@@ -192,17 +192,26 @@ int hw_abi_module(const char* module, uint32_t length, const char** out_interfac
  */
 const HwDriverCall* hw_driver_find_call(const char* interface, uint32_t interface_length, const char* name,
                                         uint32_t name_length, uint32_t minor, int* out_offered);
-/* The interpreter's types of a call's signature ("i(iI*)"; v: no result): 0, or -1 for one this cannot read. */
+/* The interpreter's types of a call's signature ("i(iI*)"; v: no result): 0, or -1 for one this cannot read (wm_signature). */
 int hw_signature(const char* signature, uint8_t params[16], uint32_t* out_param_count, uint8_t* out_result,
                  uint32_t* out_result_count);
 /*
- * A resolver for wm_instance_new (wm.h) for a host of its own: binds the
- * devices' imports to their drivers' calls, each made into an interpreter
- * function once and kept until hw_drivers_shutdown. Any other import, and
- * a device call no driver has, is left unbound (calling it traps).
+ * A resolver for wm_instance_new (wm.h) for a host of its own on the
+ * default engine: binds the devices' imports to their drivers' calls, each
+ * made into an interpreter function once and kept until
+ * hw_drivers_shutdown. Any other import, and a device call no driver has,
+ * is left unbound (calling it traps).
  */
 int hw_driver_resolve(void* context, const char* module, uint32_t module_length, const char* name,
                            uint32_t name_length, uint8_t kind, WmExtern* out);
+/*
+ * The same as a table of imports (wm.h, WmHostImports), a part a host lists:
+ * a program's device imports bind through wm_host_imports_resolve, each
+ * call made once in the engine of the program's store
+ * (wm_host_function_shared_in) and kept by that engine until its last
+ * table of imports is detached.
+ */
+extern const WmHostImports hw_driver_imports;
 
 /* What a call may leave unused. */
 #define HW_ABI_UNUSED() \

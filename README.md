@@ -23,7 +23,9 @@ operating system.
   implements it; a scheduler of your own can too, and `single/` is a simple
   host that runs programs one at a time with no scheduler at all.
 - **Binding is the library's.** `hw_driver_resolve` answers a program's
-  device imports for `wm_instance_new`; a host adds only its own calls.
+  device imports for `wm_instance_new` on the default engine; listed as a
+  part, `hw_driver_imports` binds them in the engine of the program's
+  store. A host adds only its own calls.
 
 ## Building
 
@@ -85,7 +87,11 @@ wm_parts_attach(board, WM_COUNT(board));     /* or in the kernel's list (os_init
 
 A list can be one part of another (`WmPartList`): the whole board in the
 system's list. A port can be detached (`wm_part_detach`): its programs
-then get `-WR_EUNSUPPORTED`. Each section below gives its structures; the
+then get `-WR_EUNSUPPORTED`; a port detached after another replaced it
+leaves the newer in place. Ports, devices, drivers and the bus tracer are
+the host's once: another engine than the default refuses them
+(`WM_REASON_PART_DEFAULT_ENGINE_ONLY`); `hw_driver_imports` is each
+engine's own. Each section below gives its structures; the
 kind of each is its type's name in lower case (`HwSpiBus`: `hw_spi_bus`).
 
 ### Results

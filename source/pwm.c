@@ -383,15 +383,15 @@ const HwDriver hw_pwm_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static int hw_pwm_port_attach(const WmPart* part)
+static int hw_pwm_port_attach(WmEngine* engine, const WmPart* part)
 {
-    return hw_part_result(hw_pwm_port_set((const HwPwmPort*)part));
+    return hw_part_result(engine, hw_pwm_port_set((const HwPwmPort*)part));
 }
 
-static int hw_pwm_port_detach(const WmPart* part)
+/* Only the port this part set: one attached since stays. */
+static int hw_pwm_port_detach(WmEngine* engine, const WmPart* part)
 {
-    (void)part;
-    return hw_part_result(hw_pwm_port_set(NULL));
+    return g_pwm_port == (const HwPwmPort*)part ? hw_part_result(engine, hw_pwm_port_set(NULL)) : 0;
 }
 
-const WmPartKind hw_pwm_port = {"pwm port", hw_pwm_port_attach, hw_pwm_port_detach, 0};
+const WmPartKind hw_pwm_port = {"pwm port", hw_pwm_port_attach, hw_pwm_port_detach, 0, 1};

@@ -617,22 +617,22 @@ const HwDriver hw_onewire_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static int hw_onewire_port_attach(const WmPart* part)
+static int hw_onewire_port_attach(WmEngine* engine, const WmPart* part)
 {
-    return hw_part_result(hw_onewire_port_set((const HwOneWirePort*)part));
+    return hw_part_result(engine, hw_onewire_port_set((const HwOneWirePort*)part));
 }
 
-static int hw_onewire_port_detach(const WmPart* part)
+/* Only the port this part set: one attached since stays. */
+static int hw_onewire_port_detach(WmEngine* engine, const WmPart* part)
 {
-    (void)part;
-    return hw_part_result(hw_onewire_port_set(NULL));
+    return g_onewire_port == (const HwOneWirePort*)part ? hw_part_result(engine, hw_onewire_port_set(NULL)) : 0;
 }
 
-static int hw_onewire_bus_part_attach(const WmPart* part)
+static int hw_onewire_bus_part_attach(WmEngine* engine, const WmPart* part)
 {
     const HwOneWireBus* p = (const HwOneWireBus*)part;
-    return hw_part_result(hw_onewire_add_bus(p->name, p->bus));
+    return hw_part_result(engine, hw_onewire_add_bus(p->name, p->bus));
 }
 
-const WmPartKind hw_onewire_port = {"1-wire port", hw_onewire_port_attach, hw_onewire_port_detach, 0};
-const WmPartKind hw_onewire_bus = {"1-wire bus", hw_onewire_bus_part_attach, NULL, 0};
+const WmPartKind hw_onewire_port = {"1-wire port", hw_onewire_port_attach, hw_onewire_port_detach, 0, 1};
+const WmPartKind hw_onewire_bus = {"1-wire bus", hw_onewire_bus_part_attach, NULL, 0, 1};

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Ports and devices are the default engine's**: every kind of the
+  devices is marked `default_engine` (wasm-rtos-vm decision 67), so
+  another engine refuses it before it replaces a port or registers a
+  device for all. A port's detach clears only the port that part set: a
+  port attached since stays. `test/single` detaches an older port after
+  the board's, `test/imports` checks a second engine's refusal.
+
+- **Device imports in the program's engine**: the part `hw_driver_imports`
+  (a `WmHostImports`) binds a program's device calls with
+  `wm_host_function_shared_in` in the engine of its store;
+  `hw_driver_resolve` keeps its path on the default engine.
+  `hw_signature` reads as `wm_signature` does. A refused part fails in the
+  engine it attaches to (wasm-rtos-vm decision 65).
+  `test/imports` checks both paths on the public API: two engines of
+  `wm_engine_new`, each binding the call in its own memory and freed with
+  it, and the default engine through `hw_driver_resolve` and the part.
+
 - **Parts' kinds have `first`** (wasm-rtos-vm decision 38): every kind sets
   it, 0; the engine attaches allocators first wherever they are listed.
 

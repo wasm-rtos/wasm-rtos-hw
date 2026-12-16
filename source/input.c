@@ -720,10 +720,10 @@ const HwDriver hw_input_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static int hw_input_part_attach(const WmPart* part)
+static int hw_input_part_attach(WmEngine* engine, const WmPart* part)
 {
     const HwInput* p = (const HwInput*)part;
-    return hw_part_result(hw_input_add(p->name, p->device, p->info));
+    return hw_part_result(engine, hw_input_add(p->name, p->device, p->info));
 }
 
-const WmPartKind hw_input = {"input device", hw_input_part_attach, NULL, 0};
+const WmPartKind hw_input = {"input device", hw_input_part_attach, NULL, 0, 1};

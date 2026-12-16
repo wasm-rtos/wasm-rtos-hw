@@ -640,15 +640,15 @@ const HwDriver hw_pulse_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static int hw_pulse_port_attach(const WmPart* part)
+static int hw_pulse_port_attach(WmEngine* engine, const WmPart* part)
 {
-    return hw_part_result(hw_pulse_port_set((const HwPulsePort*)part));
+    return hw_part_result(engine, hw_pulse_port_set((const HwPulsePort*)part));
 }
 
-static int hw_pulse_port_detach(const WmPart* part)
+/* Only the port this part set: one attached since stays. */
+static int hw_pulse_port_detach(WmEngine* engine, const WmPart* part)
 {
-    (void)part;
-    return hw_part_result(hw_pulse_port_set(NULL));
+    return g_pulse_port == (const HwPulsePort*)part ? hw_part_result(engine, hw_pulse_port_set(NULL)) : 0;
 }
 
-const WmPartKind hw_pulse_port = {"pulse port", hw_pulse_port_attach, hw_pulse_port_detach, 0};
+const WmPartKind hw_pulse_port = {"pulse port", hw_pulse_port_attach, hw_pulse_port_detach, 0, 1};

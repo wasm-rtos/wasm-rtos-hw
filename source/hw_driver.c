@@ -61,16 +61,21 @@ int32_t hw_driver_open(const HwDriver* driver, uint32_t name_address, uint32_t n
     return handle;
 }
 
-static const HwDriver* g_drivers[HW_MAX_DRIVERS];
-static uint32_t g_driver_count;
-
-/* The calls hw_driver_resolve made into functions, kept until shutdown. */
-static struct
+typedef struct HwBoundCall
 {
     const HwDriverCall* call;
     WmFunc* func;
-}* g_bound;
-static uint32_t g_bound_count, g_bound_room;
+} HwBoundCall;
+
+static struct
+{
+    const HwDriver* drivers[HW_MAX_DRIVERS];
+    uint32_t count;
+    /* Functions made by resolution, kept until this registry shuts down. */
+    HwBoundCall* bound;
+    uint32_t bound_count;
+    uint32_t bound_room;
+} g_registry;
 
 int hw_driver_add(const HwDriver* driver)
 {
@@ -80,47 +85,47 @@ int hw_driver_add(const HwDriver* driver)
     {
         return -WM_EINVAL;
     }
-    for (index = 0U; index < g_driver_count; ++index)
+    for (index = 0U; index < g_registry.count; ++index)
     {
-        if (g_drivers[index] == driver)
+        if (g_registry.drivers[index] == driver)
         {
             return 0;
         }
     }
-    if (g_driver_count == HW_MAX_DRIVERS)
+    if (g_registry.count == HW_MAX_DRIVERS)
     {
         return -WM_ELIMIT;
     }
-    g_drivers[g_driver_count++] = driver;
+    g_registry.drivers[g_registry.count++] = driver;
     return 0;
 }
 
-static int hw_driver_attach(const WmPart* part)
+static int hw_driver_attach(WmEngine* engine, const WmPart* part)
 {
-    return hw_part_result(hw_driver_add((const HwDriver*)part));
+    return hw_part_result(engine, hw_driver_add((const HwDriver*)part));
 }
 
-const WmPartKind hw_driver = {"driver", hw_driver_attach, NULL, 0};
+const WmPartKind hw_driver = {"driver", hw_driver_attach, NULL, 0, 1};
 
 uint32_t hw_driver_count(void)
 {
-    return g_driver_count;
+    return g_registry.count;
 }
 
 const HwDriver* hw_driver_at(uint32_t index)
 {
-    return index < g_driver_count ? g_drivers[index] : NULL;
+    return index < g_registry.count ? g_registry.drivers[index] : NULL;
 }
 
 const HwDriver* hw_driver_find(const char* interface)
 {
     uint32_t index = 0U;
 
-    for (index = 0U; index < g_driver_count; ++index)
+    for (index = 0U; index < g_registry.count; ++index)
     {
-        if (strcmp(g_drivers[index]->interface, interface) == 0)
+        if (strcmp(g_registry.drivers[index]->interface, interface) == 0)
         {
-            return g_drivers[index];
+            return g_registry.drivers[index];
         }
     }
     return NULL;
@@ -131,7 +136,7 @@ uint32_t hw_driver_signal_key(const HwDriver* driver, uint32_t id)
     uint32_t index = 0U;
 
     /* Kernel objects use the low type numbers; drivers take theirs from 0x80 up, by place. */
-    while (index < g_driver_count && g_drivers[index] != driver)
+    while (index < g_registry.count && g_registry.drivers[index] != driver)
     {
         ++index;
     }
@@ -142,11 +147,11 @@ void hw_drivers_poll(void)
 {
     uint32_t index = 0U;
 
-    for (index = 0U; index < g_driver_count; ++index)
+    for (index = 0U; index < g_registry.count; ++index)
     {
-        if (g_drivers[index]->poll != NULL)
+        if (g_registry.drivers[index]->poll != NULL)
         {
-            g_drivers[index]->poll();
+            g_registry.drivers[index]->poll();
         }
     }
 }
@@ -156,11 +161,11 @@ uint32_t hw_drivers_next_deadline_ms(void)
     uint32_t next = UINT32_MAX;
     uint32_t index = 0U;
 
-    for (index = 0U; index < g_driver_count; ++index)
+    for (index = 0U; index < g_registry.count; ++index)
     {
-        if (g_drivers[index]->next_deadline_ms != NULL)
+        if (g_registry.drivers[index]->next_deadline_ms != NULL)
         {
-            uint32_t due = g_drivers[index]->next_deadline_ms();
+            uint32_t due = g_registry.drivers[index]->next_deadline_ms();
             if (due < next)
             {
                 next = due;
@@ -174,11 +179,11 @@ void hw_drivers_time(void)
 {
     uint32_t index = 0U;
 
-    for (index = 0U; index < g_driver_count; ++index)
+    for (index = 0U; index < g_registry.count; ++index)
     {
-        if (g_drivers[index]->time != NULL)
+        if (g_registry.drivers[index]->time != NULL)
         {
-            g_drivers[index]->time();
+            g_registry.drivers[index]->time();
         }
     }
 }
@@ -187,27 +192,27 @@ void hw_drivers_finish_task(uint32_t task_id)
 {
     uint32_t index = 0U;
 
-    for (index = 0U; index < g_driver_count; ++index)
+    for (index = 0U; index < g_registry.count; ++index)
     {
-        if (g_drivers[index]->finish_task != NULL)
+        if (g_registry.drivers[index]->finish_task != NULL)
         {
-            g_drivers[index]->finish_task(task_id);
+            g_registry.drivers[index]->finish_task(task_id);
         }
     }
 }
 
 void hw_drivers_shutdown(void)
 {
-    for (uint32_t i = 0U; i < g_bound_count; ++i)
+    for (uint32_t i = 0U; i < g_registry.bound_count; ++i)
     {
-        wm_host_function_free(g_bound[i].func);
+        wm_host_function_free(g_registry.bound[i].func);
     }
-    free(g_bound);
-    g_bound = NULL;
-    g_bound_count = g_bound_room = 0U;
-    while (g_driver_count > 0U)
+    free(g_registry.bound);
+    g_registry.bound = NULL;
+    g_registry.bound_count = g_registry.bound_room = 0U;
+    while (g_registry.count > 0U)
     {
-        const HwDriver* driver = g_drivers[--g_driver_count];
+        const HwDriver* driver = g_registry.drivers[--g_registry.count];
         if (driver->shutdown != NULL)
         {
             driver->shutdown();
@@ -309,9 +314,9 @@ const HwDriverCall* hw_driver_find_call(const char* interface, uint32_t interfac
                                         uint32_t name_length, uint32_t minor, int* out_offered)
 {
     *out_offered = 0;
-    for (uint32_t index = 0U; index < g_driver_count; ++index)
+    for (uint32_t index = 0U; index < g_registry.count; ++index)
     {
-        const HwDriver* driver = g_drivers[index];
+        const HwDriver* driver = g_registry.drivers[index];
         if (!hw_name_is(interface, interface_length, driver->interface))
         {
             continue;
@@ -329,105 +334,99 @@ const HwDriverCall* hw_driver_find_call(const char* interface, uint32_t interfac
     return NULL;
 }
 
-static uint8_t hw_signature_type(char letter)
-{
-    switch (letter)
-    {
-        case 'i': case '*': return WM_I32;
-        case 'I': return WM_I64;
-        case 'f': return WM_F32;
-        case 'F': return WM_F64;
-        default: return 0U;
-    }
-}
-
+/* The engine's reading of a signature: the drivers' calls are written as every host function's are. */
 int hw_signature(const char* signature, uint8_t params[16], uint32_t* out_param_count, uint8_t* out_result,
                  uint32_t* out_result_count)
 {
-    const char* at = signature;
-    *out_param_count = 0U;
-    *out_result_count = 0U;
-    if (*at != 'v')
-    {
-        if ((*out_result = hw_signature_type(*at)) == 0U)
-        {
-            return -1;
-        }
-        *out_result_count = 1U;
-    }
-    if (*++at != '(')
-    {
-        return -1;
-    }
-    for (++at; *at != ')'; ++at)
-    {
-        if (*out_param_count == 16U || hw_signature_type(*at) == 0U)
-        {
-            return -1;
-        }
-        params[(*out_param_count)++] = hw_signature_type(*at);
-    }
-    return 0;
+    return wm_signature(signature, params, out_param_count, out_result, out_result_count);
 }
+
+/* The driver's call a device import names, or NULL: any other import, or a call no driver has. */
+static const HwDriverCall* hw_import_call(const char* module, uint32_t module_length, const char* name,
+                                          uint32_t name_length)
+{
+    const char* interface = NULL;
+    uint32_t interface_length = 0U, minor = 0U;
+    int offered = 0;
+    if (!hw_abi_module(module, module_length, &interface, &interface_length, &minor))
+    {
+        return NULL;
+    }
+    return hw_driver_find_call(interface, interface_length, name, name_length, minor, &offered);
+}
+
+/* As a table of imports: each call made once in the engine of the program's store, kept by that engine. */
+static int hw_driver_imports_find(WmEngine* engine, const WmModule* program, const char* module,
+                                  uint32_t module_length, const char* name, uint32_t name_length, int absent,
+                                  WmFunc** out)
+{
+    const HwDriverCall* call;
+    (void)program;
+    *out = NULL;
+    if (absent || !(call = hw_import_call(module, module_length, name, name_length)))
+    {
+        return 0;
+    }
+    return wm_host_function_shared_in(engine, call->signature, call->function, out);
+}
+
+const WmHostImports hw_driver_imports = {&wm_host_imports, NULL, NULL, 0, hw_driver_imports_find};
 
 int hw_driver_resolve(void* context, const char* module, uint32_t module_length, const char* name,
                            uint32_t name_length, uint8_t kind, WmExtern* out)
 {
-    const char* interface = NULL;
-    uint32_t interface_length = 0U, minor = 0U, param_count = 0U, result_count = 0U;
+    uint32_t param_count = 0U, result_count = 0U;
     uint8_t params[16];
     uint8_t result = 0U;
-    int offered = 0;
     const HwDriverCall* call;
     WmFunc* func;
     (void)context;
     out->kind = kind;
-    if (kind != WM_EXTERN_FUNC || !hw_abi_module(module, module_length, &interface, &interface_length, &minor) ||
-        !(call = hw_driver_find_call(interface, interface_length, name, name_length, minor, &offered)))
+    if (kind != WM_EXTERN_FUNC || !(call = hw_import_call(module, module_length, name, name_length)))
     {
         return 0;
     }
-    for (uint32_t i = 0U; i < g_bound_count; ++i)
+    for (uint32_t i = 0U; i < g_registry.bound_count; ++i)
     {
-        if (g_bound[i].call == call)
+        if (g_registry.bound[i].call == call)
         {
-            out->as.func = g_bound[i].func;
+            out->as.func = g_registry.bound[i].func;
             return 0;
         }
     }
-    if (hw_signature(call->signature, params, &param_count, &result, &result_count) != 0)
+    if (wm_signature(call->signature, params, &param_count, &result, &result_count) != 0)
     {
         return wm_fail(WM_EINVAL, WM_REASON_HOST_FUNCTION_SIGNATURE);
     }
-    if (g_bound_count == g_bound_room)
+    if (g_registry.bound_count == g_registry.bound_room)
     {
-        uint32_t room = g_bound_room ? g_bound_room * 2U : 8U;
-        void* grown = realloc(g_bound, room * sizeof(*g_bound));
+        uint32_t room = g_registry.bound_room ? g_registry.bound_room * 2U : 8U;
+        void* grown = realloc(g_registry.bound, room * sizeof(*g_registry.bound));
         if (!grown)
         {
             return wm_fail(WM_ENOMEM, WM_REASON_OUT_OF_MEMORY);
         }
-        g_bound = grown;
-        g_bound_room = room;
+        g_registry.bound = grown;
+        g_registry.bound_room = room;
     }
     if (!(func = wm_host_function_new(params, param_count, &result, result_count, call->function, NULL)))
     {
         return wm_fail(WM_ENOMEM, WM_REASON_OUT_OF_MEMORY);
     }
-    g_bound[g_bound_count].call = call;
-    g_bound[g_bound_count++].func = func;
+    g_registry.bound[g_registry.bound_count].call = call;
+    g_registry.bound[g_registry.bound_count++].func = func;
     out->as.func = func;
     return 0;
 }
 
-/* A setup call's failure as a part's: its reason one of the devices' (hw_reasons.def). */
-int hw_part_result(int status)
+/* A setup call's failure as a part's, in the engine it attaches to: its reason one of the devices' (hw_reasons.def). */
+int hw_part_result(WmEngine* engine, int status)
 {
     if (!status)
         return 0;
     if (status == -WM_EUNSUPPORTED)
-        return HW_FAIL(NO_PORT);
+        return wm_fail_in(engine, HW_CODE_OF_NO_PORT, HW_REASON_NO_PORT);
     if (status == -WM_ELIMIT || status == -WM_ENOMEM)
-        return HW_FAIL(NO_ROOM);
-    return HW_FAIL(TAKEN);
+        return wm_fail_in(engine, HW_CODE_OF_NO_ROOM, HW_REASON_NO_ROOM);
+    return wm_fail_in(engine, HW_CODE_OF_TAKEN, HW_REASON_TAKEN);
 }

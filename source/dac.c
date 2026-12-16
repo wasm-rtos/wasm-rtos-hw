@@ -485,22 +485,22 @@ const HwDriver hw_dac_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static int hw_dac_port_attach(const WmPart* part)
+static int hw_dac_port_attach(WmEngine* engine, const WmPart* part)
 {
-    return hw_part_result(hw_dac_port_set((const HwDacPort*)part));
+    return hw_part_result(engine, hw_dac_port_set((const HwDacPort*)part));
 }
 
-static int hw_dac_port_detach(const WmPart* part)
+/* Only the port this part set: one attached since stays. */
+static int hw_dac_port_detach(WmEngine* engine, const WmPart* part)
 {
-    (void)part;
-    return hw_part_result(hw_dac_port_set(NULL));
+    return g_dac_port == (const HwDacPort*)part ? hw_part_result(engine, hw_dac_port_set(NULL)) : 0;
 }
 
-static int hw_dac_channel_part_attach(const WmPart* part)
+static int hw_dac_channel_part_attach(WmEngine* engine, const WmPart* part)
 {
     const HwDacChannel* p = (const HwDacChannel*)part;
-    return hw_part_result(hw_dac_add_channel(p->name, p->channel, p->info));
+    return hw_part_result(engine, hw_dac_add_channel(p->name, p->channel, p->info));
 }
 
-const WmPartKind hw_dac_port = {"dac port", hw_dac_port_attach, hw_dac_port_detach, 0};
-const WmPartKind hw_dac_channel = {"dac channel", hw_dac_channel_part_attach, NULL, 0};
+const WmPartKind hw_dac_port = {"dac port", hw_dac_port_attach, hw_dac_port_detach, 0, 1};
+const WmPartKind hw_dac_channel = {"dac channel", hw_dac_channel_part_attach, NULL, 0, 1};

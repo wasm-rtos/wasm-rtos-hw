@@ -369,22 +369,22 @@ const HwDriver hw_adc_driver =
 
 /* ---- As parts (wm.h, WmPart) ------------------------------------------------------------------------------- */
 
-static int hw_adc_port_attach(const WmPart* part)
+static int hw_adc_port_attach(WmEngine* engine, const WmPart* part)
 {
-    return hw_part_result(hw_adc_port_set((const HwAdcPort*)part));
+    return hw_part_result(engine, hw_adc_port_set((const HwAdcPort*)part));
 }
 
-static int hw_adc_port_detach(const WmPart* part)
+/* Only the port this part set: one attached since stays. */
+static int hw_adc_port_detach(WmEngine* engine, const WmPart* part)
 {
-    (void)part;
-    return hw_part_result(hw_adc_port_set(NULL));
+    return g_adc_port == (const HwAdcPort*)part ? hw_part_result(engine, hw_adc_port_set(NULL)) : 0;
 }
 
-static int hw_adc_channel_part_attach(const WmPart* part)
+static int hw_adc_channel_part_attach(WmEngine* engine, const WmPart* part)
 {
     const HwAdcChannel* p = (const HwAdcChannel*)part;
-    return hw_part_result(hw_adc_add_channel(p->name, p->channel, p->info));
+    return hw_part_result(engine, hw_adc_add_channel(p->name, p->channel, p->info));
 }
 
-const WmPartKind hw_adc_port = {"adc port", hw_adc_port_attach, hw_adc_port_detach, 0};
-const WmPartKind hw_adc_channel = {"adc channel", hw_adc_channel_part_attach, NULL, 0};
+const WmPartKind hw_adc_port = {"adc port", hw_adc_port_attach, hw_adc_port_detach, 0, 1};
+const WmPartKind hw_adc_channel = {"adc channel", hw_adc_channel_part_attach, NULL, 0, 1};

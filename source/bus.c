@@ -12,14 +12,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The kinds with buses, by HW_BUS_I2C, HW_BUS_SPI and HW_BUS_ONEWIRE: how a port's report finds its bus. */
-static const HwBusKind* g_kinds[HW_BUS_ONEWIRE + 1U];
-
 static struct
 {
-    HwBusTraceFunction function;
-    void* context;
-} g_bus_trace;
+    /* A port uses its kind to find the bus it reports on. */
+    const HwBusKind* kinds[HW_BUS_ONEWIRE + 1U];
+    HwBusTraceFunction trace;
+    void* trace_context;
+} g_bus_registry;
 
 int hw_bus_add(const HwBusKind* kind, const char* name, uint32_t bus, uint32_t frequency_hz)
 {
@@ -62,7 +61,7 @@ int hw_bus_add(const HwBusKind* kind, const char* name, uint32_t bus, uint32_t f
     slot->name_length = (uint8_t)length;
     slot->frequency_hz = frequency_hz;
     buses[free_index] = slot;
-    g_kinds[kind->kind] = kind;
+    g_bus_registry.kinds[kind->kind] = kind;
     return 0;
 }
 
@@ -99,7 +98,7 @@ HwBusDevice* hw_bus_device(const HwBusKind* kind, uint32_t id)
 
 static HwBus* hw_bus_by_number(uint32_t kind, uint32_t number)
 {
-    const HwBusKind* known = kind < sizeof(g_kinds) / sizeof(g_kinds[0]) ? g_kinds[kind] : NULL;
+    const HwBusKind* known = kind < sizeof(g_bus_registry.kinds) / sizeof(g_bus_registry.kinds[0]) ? g_bus_registry.kinds[kind] : NULL;
     uint32_t index = 0U;
 
     for (index = 0U; known != NULL && index < known->max; ++index)
@@ -114,32 +113,37 @@ static HwBus* hw_bus_by_number(uint32_t kind, uint32_t number)
 
 void hw_bus_trace_set(HwBusTraceFunction function, void* context)
 {
-    g_bus_trace.function = function;
-    g_bus_trace.context = function != NULL ? context : NULL;
+    g_bus_registry.trace = function;
+    g_bus_registry.trace_context = function != NULL ? context : NULL;
 }
 
-static int hw_bus_tracer_attach(const WmPart* part)
+static int hw_bus_tracer_attach(WmEngine* engine, const WmPart* part)
 {
+    (void)engine;
     const HwBusTracer* tracer = (const HwBusTracer*)part;
     hw_bus_trace_set(tracer->function, tracer->context);
     return 0;
 }
 
-static int hw_bus_tracer_detach(const WmPart* part)
+static int hw_bus_tracer_detach(WmEngine* engine, const WmPart* part)
 {
-    (void)part;
-    hw_bus_trace_set(NULL, NULL);
+    (void)engine;
+    const HwBusTracer* tracer = (const HwBusTracer*)part;
+    if (g_bus_registry.trace == tracer->function && g_bus_registry.trace_context == tracer->context)
+    {
+        hw_bus_trace_set(NULL, NULL);
+    }
     return 0;
 }
 
-const WmPartKind hw_bus_tracer = {"bus tracer", hw_bus_tracer_attach, hw_bus_tracer_detach, 0};
+const WmPartKind hw_bus_tracer = {"bus tracer", hw_bus_tracer_attach, hw_bus_tracer_detach, 0, 1};
 
 /* A finished transaction, to the trace. */
 static void hw_bus_report(const HwBus* bus, int status)
 {
     HwBusTrace trace;
 
-    if (g_bus_trace.function == NULL)
+    if (g_bus_registry.trace == NULL)
     {
         return;
     }
@@ -151,7 +155,7 @@ static void hw_bus_report(const HwBus* bus, int status)
     trace.ops = bus->ops;
     trace.count = bus->count;
     trace.status = status;
-    g_bus_trace.function(g_bus_trace.context, &trace);
+    g_bus_registry.trace(g_bus_registry.trace_context, &trace);
 }
 
 /* Hand a finished background transfer to its program: chip select up, trace, wake. */
@@ -304,13 +308,13 @@ void hw_bus_shutdown(const HwBusKind* kind)
     uint32_t index = 0U;
 
     hw_bus_finish_each(kind, 0U);
-    memset(&g_bus_trace, 0, sizeof(g_bus_trace));
+    hw_bus_trace_set(NULL, NULL);
     for (index = 0U; index < kind->max; ++index)
     {
         free(kind->buses[index]);
         kind->buses[index] = NULL;
     }
-    g_kinds[kind->kind] = NULL;
+    g_bus_registry.kinds[kind->kind] = NULL;
 }
 
 /* ---------------------------------------------------------------------------
