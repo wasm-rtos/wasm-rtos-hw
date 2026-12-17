@@ -14,12 +14,16 @@ the list pointers to them. The structures below go in that list.
 ## GPIO
 
 The library lends pins to programs by name and drives them through a GPIO
-port: `configure`, `write` and `read` for one pin number of the chip.
+port: an object (the engine's `WmObject`) whose methods `configure`,
+`write` and `read` take one pin number of the chip as their first argument
+(`HW_GPIO_CONFIGURE`, `HW_GPIO_WRITE`, `HW_GPIO_READ`), native functions
+or a .wasm module's exports (`wm_object_wasm`).
 List the pins of the device profile once; a program then opens `"led"`
 on every board that has one.
 
 ```c
-static const HwGpioPort gpio = { &hw_gpio_port, NULL, board_configure, board_write, board_read };
+static const WmMethodCall pins[] = { board_configure, board_write, board_read };
+static const WmObject gpio = { &hw_gpio_port, pins };
 static const HwPin led = { &hw_pin, "led", 2, HW_GPIO_CAN_OUTPUT, HW_GPIO_ACTIVE_LOW };
 static const HwPin button = { &hw_pin, "button-a", 0, HW_GPIO_CAN_INPUT | HW_GPIO_CAN_PULL_UP | HW_GPIO_CAN_EDGES, 0 };
 static const WmPart* const board[] = { &gpio.part, &led.part, &button.part };
@@ -124,11 +128,13 @@ static void lcd_spi_finish(void* context, uint32_t bus) { wait_for_dma_done(bus)
 ## Analog inputs, PWM and serial ports
 
 ```c
-static const HwAdcPort adc = { &hw_adc_port, NULL, board_adc_read, board_adc_read_mv };   /* read_mv may be NULL */
+static const WmMethodCall adc_calls[] = { board_adc_read, board_adc_read_mv };   /* read_mv may be NULL */
+static const WmObject adc = { &hw_adc_port, adc_calls };
 static const HwAdcInfo pot = { .resolution_bits = 12, .full_scale_mv = 3300 };
 static const HwAdcChannel a0 = { &hw_adc_channel, "a0", 6, &pot };
 
-static const HwPwmPort pwm = { &hw_pwm_port, NULL, ledc_start, ledc_set_duty, ledc_set_frequency, ledc_stop };
+static const WmMethodCall pwm_calls[] = { ledc_start, ledc_set_duty, ledc_set_frequency, ledc_stop };
+static const WmObject pwm = { &hw_pwm_port, pwm_calls };
 static const HwPin led = { &hw_pin, "led", 2, HW_GPIO_CAN_OUTPUT | HW_GPIO_CAN_PWM, HW_GPIO_ACTIVE_LOW };
 
 static const HwUartPort uart = { &hw_uart_port, NULL, uart_configure, uart_write, uart_close };
@@ -138,7 +144,10 @@ void IRAM_ATTR uart1_rx_isr(void) { hw_uart_receive(1, fifo, count); }
 void IRAM_ATTR uart1_tx_isr(void) { hw_uart_writable(1); }
 ```
 
-A PWM port gets the duty on the pin, 0 to 65535, after the library has
+Each port is an object (the engine's `WmObject`): its methods read their
+arguments from an array of cells and return their answer (hw.h lists
+them). A PWM
+port gets the duty on the pin, 0 to 65535, after the library has
 applied the board's and the program's inversion; it scales to its own
 resolution and may round the frequency, reporting what it set. A UART
 port's `write` takes what fits in its send buffer and returns how many
@@ -190,7 +199,8 @@ switches it off. List an output under its pin's GPIO name and the
 library takes the pin while a program uses the output.
 
 ```c
-static const HwDacPort dac = { &hw_dac_port, NULL, board_dac_start, board_dac_write, board_dac_stop };
+static const WmMethodCall dac_calls[] = { board_dac_start, board_dac_write, board_dac_stop };
+static const WmObject dac = { &hw_dac_port, dac_calls };
 static const HwDacInfo esp32_dac = { 8, 3300 };
 static const HwPin gpio25 = { &hw_pin, "gpio25", 25, HW_GPIO_CAN_ALL, 0 };
 static const HwDacChannel dac1 = { &hw_dac_channel, "gpio25", 1, &esp32_dac };
@@ -208,7 +218,8 @@ interrupt when the count leaves a program's window; without it the library
 reads watched counters every `HW_COUNTER_POLL_MS`.
 
 ```c
-static const HwCounterPort pcnt = { &hw_counter_port, NULL, pcnt_start, pcnt_read, pcnt_write, pcnt_watch, pcnt_stop };
+static const WmMethodCall pcnt_calls[] = { pcnt_start, pcnt_read, pcnt_write, pcnt_watch, pcnt_stop };
+static const WmObject pcnt = { &hw_counter_port, pcnt_calls };
 static const HwCounterInfo encoder = { HW_COUNTER_QUADRATURE, 40000000 };
 static const HwCounter enc0 = { &hw_counter, "enc0", 0, &encoder };
 ```

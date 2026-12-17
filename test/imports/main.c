@@ -40,9 +40,10 @@ static int ping(WmRuntime* runtime, void* user, uint32_t* slots, WmMemory* memor
 static const HwDriverCall g_calls[] = {{"ping", "i(i)", ping, 0}};
 static const HwDriver g_demo = {.part = &hw_driver, .interface = "demo", .calls = g_calls, .call_count = 1};
 static const char g_module[] = "wasm-rtos:kernel/demo@1.0.0";
-static int port_write(void* context, uint32_t pin, uint8_t level) { return (void)context, (void)pin, (void)level, 0; }
-static int port_read(void* context, uint32_t pin, uint8_t* out_level) { return (void)context, (void)pin, *out_level = 0, 0; }
-static const HwGpioPort g_port = {&hw_gpio_port, NULL, NULL, port_write, port_read};
+/* A gpio port that answers 0 to everything: configure, write, and read's level. */
+static int64_t port_zero(const WmObject* self, uint32_t method, const uint32_t* args) { return (void)self, (void)method, (void)args, 0; }
+static const WmMethodCall g_port_calls[] = {port_zero, port_zero, port_zero};
+static const WmObject g_port = {&hw_gpio_port, g_port_calls};
 
 /* Each engine's memory, counted: what it holds now. */
 static size_t g_live[2];

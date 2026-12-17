@@ -22,16 +22,13 @@ typedef struct HwPwmOutput
     uint32_t duty;
 } HwPwmOutput;
 
-/* No port: every function NULL, as a port cleared to zeros was. */
-static const HwPwmPort hw_pwm_no_port;
 
 static struct
 {
     HwPwmOutput outputs[HW_PWM_MAX];
 } g_pwm;
-/* The port listed (it stays while attached), or the empty one: never NULL. A variable of its own, so the
- * state above stays zeros (.bss) and only this pointer has an initial value. */
-static const HwPwmPort* g_pwm_port = &hw_pwm_no_port;
+/* The port listed (it stays while attached), or NULL. */
+static const WmObject* g_pwm_port;
 
 static HwPwmOutput* hw_pwm_slot(uint32_t id)
 {
@@ -46,14 +43,28 @@ static uint32_t hw_pwm_physical(const HwPwmOutput* output, uint32_t duty)
 
 extern const HwDriver hw_pwm_driver;
 
-int hw_pwm_port_set(const HwPwmPort* port)
+/* The port starts output's pin at frequency_hz and duty: 0, its frequency noted, or a negative error. */
+static int hw_pwm_port_start(HwPwmOutput* output, uint32_t frequency_hz, uint32_t duty)
+{
+    uint32_t args[3] = {output->pin, frequency_hz, hw_pwm_physical(output, duty)};
+    int32_t actual = (int32_t)wm_object_call(g_pwm_port, HW_PWM_START, args);
+
+    if (actual < 0)
+    {
+        return actual;
+    }
+    output->frequency_hz = actual != 0 ? (uint32_t)actual : frequency_hz;
+    return 0;
+}
+
+int hw_pwm_port_set(const WmObject* port)
 {
     if (port == NULL)
     {
-        g_pwm_port = &hw_pwm_no_port;
+        g_pwm_port = NULL;
         return 0;
     }
-    if (port->start == NULL || port->set_duty == NULL || port->stop == NULL)
+    if (port->calls[HW_PWM_START] == NULL || port->calls[HW_PWM_SET_DUTY] == NULL || port->calls[HW_PWM_STOP] == NULL)
     {
         return -WM_EINVAL;
     }
@@ -72,7 +83,7 @@ int hw_pwm_open(const char* name, uint32_t length, uint32_t frequency_hz, uint32
     int status = 0;
     uint32_t index = 0U;
 
-    if (g_pwm_port == &hw_pwm_no_port)
+    if (g_pwm_port == NULL)
     {
         return -WM_EUNSUPPORTED;
     }
@@ -98,16 +109,11 @@ int hw_pwm_open(const char* name, uint32_t length, uint32_t frequency_hz, uint32
         return status;
     }
     slot->pin = hw_gpio_pin_number(slot->gpio);
-    status = g_pwm_port->start(g_pwm_port->context, slot->pin, frequency_hz, hw_pwm_physical(slot, 0U),
-                              &slot->frequency_hz);
+    status = hw_pwm_port_start(slot, frequency_hz, 0U);
     if (status != 0)
     {
         hw_gpio_close(slot->gpio);
         return status;
-    }
-    if (slot->frequency_hz == 0U)
-    {
-        slot->frequency_hz = frequency_hz;
     }
     slot->used = 1U;
     *out_id = (uint32_t)(slot - g_pwm.outputs + 1);
@@ -117,40 +123,47 @@ int hw_pwm_open(const char* name, uint32_t length, uint32_t frequency_hz, uint32
 int hw_pwm_set_duty(uint32_t id, uint32_t duty)
 {
     HwPwmOutput* output = hw_pwm_slot(id);
-    int status = 0;
+    uint32_t args[2];
+    int32_t status = 0;
 
     if (output == NULL || duty > HW_PWM_DUTY_MAX)
     {
         return -WM_EINVAL;
     }
-    status = g_pwm_port->set_duty(g_pwm_port->context, output->pin, hw_pwm_physical(output, duty));
-    if (status == 0)
+    args[0] = output->pin;
+    args[1] = hw_pwm_physical(output, duty);
+    status = (int32_t)wm_object_call(g_pwm_port, HW_PWM_SET_DUTY, args);
+    if (status < 0)
     {
-        output->duty = duty;
+        return status;
     }
-    return status;
+    output->duty = duty;
+    return 0;
 }
 
 int hw_pwm_set_frequency(uint32_t id, uint32_t frequency_hz)
 {
     HwPwmOutput* output = hw_pwm_slot(id);
-    uint32_t actual = 0U;
-    int status = 0;
+    uint32_t args[2];
+    int32_t actual = 0;
 
     if (output == NULL || frequency_hz == 0U)
     {
         return -WM_EINVAL;
     }
-    if (g_pwm_port->set_frequency == NULL)
+    if (g_pwm_port->calls[HW_PWM_SET_FREQUENCY] == NULL)
     {
         return -WM_EUNSUPPORTED;
     }
-    status = g_pwm_port->set_frequency(g_pwm_port->context, output->pin, frequency_hz, &actual);
-    if (status == 0)
+    args[0] = output->pin;
+    args[1] = frequency_hz;
+    actual = (int32_t)wm_object_call(g_pwm_port, HW_PWM_SET_FREQUENCY, args);
+    if (actual < 0)
     {
-        output->frequency_hz = actual != 0U ? actual : frequency_hz;
+        return actual;
     }
-    return status;
+    output->frequency_hz = actual != 0 ? (uint32_t)actual : frequency_hz;
+    return 0;
 }
 
 int hw_pwm_get(uint32_t id, uint32_t property, uint32_t* out_value)
@@ -178,9 +191,10 @@ void hw_pwm_close(uint32_t id)
     {
         return;
     }
-    if ((g_pwm_port != &hw_pwm_no_port))
+    if (g_pwm_port != NULL)
     {
-        g_pwm_port->stop(g_pwm_port->context, output->pin);
+        uint32_t args[1] = {output->pin};
+        (void)wm_object_call(g_pwm_port, HW_PWM_STOP, args);
     }
     hw_gpio_close(output->gpio);
     memset(output, 0, sizeof(*output));
@@ -189,7 +203,7 @@ void hw_pwm_close(uint32_t id)
 void hw_pwm_shutdown(void)
 {
     memset(&g_pwm, 0, sizeof(g_pwm));
-    g_pwm_port = &hw_pwm_no_port;
+    g_pwm_port = NULL;
 }
 
 /* ---------------------------------------------------------------------------
@@ -249,7 +263,7 @@ static void hw_pwm_restore(HwSystemStream* stream)
         }
         /* Its pin, which gpio restored first. */
         gpio = hw_host_system_device_id(stream, &hw_gpio_driver, old_gpio, &gone);
-        if (gpio == 0U || g_pwm_port == &hw_pwm_no_port)
+        if (gpio == 0U || g_pwm_port == NULL)
         {
             hw_host_system_device(stream, &hw_pwm_driver, id, 0U, gone);
             continue;
@@ -260,17 +274,12 @@ static void hw_pwm_restore(HwSystemStream* stream)
         output->pin = hw_gpio_pin_number(gpio);
         output->inverted = inverted;
         output->duty = duty;
-        if (g_pwm_port->start(g_pwm_port->context, output->pin, frequency_hz, hw_pwm_physical(output, duty),
-                             &output->frequency_hz) != 0)
+        if (hw_pwm_port_start(output, frequency_hz, duty) != 0)
         {
             hw_gpio_close(gpio);
             memset(output, 0, sizeof(*output));
             hw_host_system_device(stream, &hw_pwm_driver, id, 0U, HW_REASON_DEVICE_NOT_SET_UP);
             continue;
-        }
-        if (output->frequency_hz == 0U)
-        {
-            output->frequency_hz = frequency_hz;
         }
         output->used = 1U;
         hw_host_system_device(stream, &hw_pwm_driver, id, id, 0U);
@@ -385,13 +394,23 @@ const HwDriver hw_pwm_driver =
 
 static int hw_pwm_port_attach(WmEngine* engine, const WmPart* part)
 {
-    return hw_part_result(engine, hw_pwm_port_set((const HwPwmPort*)part));
+    return hw_part_result(engine, hw_pwm_port_set((const WmObject*)part));
 }
 
 /* Only the port this part set: one attached since stays. */
 static int hw_pwm_port_detach(WmEngine* engine, const WmPart* part)
 {
-    return g_pwm_port == (const HwPwmPort*)part ? hw_part_result(engine, hw_pwm_port_set(NULL)) : 0;
+    return g_pwm_port == (const WmObject*)part ? hw_part_result(engine, hw_pwm_port_set(NULL)) : 0;
 }
 
-const WmPartKind hw_pwm_port = {"pwm port", hw_pwm_port_attach, hw_pwm_port_detach, 0, 1};
+/* The port's methods, in the order of hw.h's HW_PWM_* indexes. */
+static const WmMethod hw_pwm_port_methods[] = {
+    {"start", "i(iii)"},
+    {"set_duty", "i(ii)"},
+    {"set_frequency", "i(ii)"},
+    {"stop", "v(i)"},
+};
+
+const WmPartKind hw_pwm_port = {.name = "pwm port", .attach = hw_pwm_port_attach, .detach = hw_pwm_port_detach,
+                                .default_engine = 1, .methods = hw_pwm_port_methods,
+                                .method_count = WM_COUNT(hw_pwm_port_methods)};

@@ -709,5 +709,6 @@ static int hw_uart_part_attach(WmEngine* engine, const WmPart* part)
     return hw_part_result(engine, hw_uart_add(p->name, p->number, p->max_baud));
 }
 
-const WmPartKind hw_uart_port = {"uart port", hw_uart_port_attach, hw_uart_port_detach, 0, 1};
-const WmPartKind hw_uart = {"uart", hw_uart_part_attach, NULL, 0, 1};
+const WmPartKind hw_uart_port = {.name = "uart port", .attach = hw_uart_port_attach, .detach = hw_uart_port_detach,
+                                 .default_engine = 1};
+const WmPartKind hw_uart = {.name = "uart", .attach = hw_uart_part_attach, .default_engine = 1};

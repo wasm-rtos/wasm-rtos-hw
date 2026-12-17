@@ -726,4 +726,4 @@ static int hw_input_part_attach(WmEngine* engine, const WmPart* part)
     return hw_part_result(engine, hw_input_add(p->name, p->device, p->info));
 }
 
-const WmPartKind hw_input = {"input device", hw_input_part_attach, NULL, 0, 1};
+const WmPartKind hw_input = {.name = "input device", .attach = hw_input_part_attach, .default_engine = 1};
