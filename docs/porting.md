@@ -137,7 +137,8 @@ static const WmMethodCall pwm_calls[] = { ledc_start, ledc_set_duty, ledc_set_fr
 static const WmObject pwm = { &hw_pwm_port, pwm_calls };
 static const HwPin led = { &hw_pin, "led", 2, HW_GPIO_CAN_OUTPUT | HW_GPIO_CAN_PWM, HW_GPIO_ACTIVE_LOW };
 
-static const HwUartPort uart = { &hw_uart_port, NULL, uart_configure, uart_write, uart_close };
+static const WmMethodCall uart_calls[] = { uart_configure, uart_write, uart_close };   /* close may be NULL */
+static const WmObject uart = { &hw_uart_port, uart_calls };
 static const HwUart uart1 = { &hw_uart, "uart1", 1, 921600 };
 
 void IRAM_ATTR uart1_rx_isr(void) { hw_uart_receive(1, fifo, count); }
@@ -146,8 +147,8 @@ void IRAM_ATTR uart1_tx_isr(void) { hw_uart_writable(1); }
 
 Each port is an object (the engine's `WmObject`): its methods read their
 arguments from an array of cells and return their answer (hw.h lists
-them). A PWM
-port gets the duty on the pin, 0 to 65535, after the library has
+them). Bytes are a buffer (`b` in a signature): a pointer
+(`wm_args_pointer`) and a length. A PWM port gets the duty on the pin, 0 to 65535, after the library has
 applied the board's and the program's inversion; it scales to its own
 resolution and may round the frequency, reporting what it set. A UART
 port's `write` takes what fits in its send buffer and returns how many

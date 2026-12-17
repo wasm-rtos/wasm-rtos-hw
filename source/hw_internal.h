@@ -73,7 +73,7 @@ int hw_dac_add_channel(const char* name, uint32_t channel, const HwDacInfo* info
 
 int hw_pwm_port_set(const WmObject* port);
 
-int hw_uart_port_set(const HwUartPort* port);
+int hw_uart_port_set(const WmObject* port);
 
 /* max_baud caps what programs ask for (0: no cap). -WM_EINUSE or -WM_ELIMIT as above. */
 int hw_uart_add(const char* name, uint32_t uart, uint32_t max_baud);

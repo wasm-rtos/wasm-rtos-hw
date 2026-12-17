@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **The uart port is an object** (wasm-rtos-vm decision 69): `hw_uart_port`
+  names `configure` `i(iii)`, `write` `i(ib)` (the bytes as a buffer) and
+  `close` `v(i)`, which may be NULL (`HW_UART_CONFIGURE`…); configure
+  answers the baud it set, write how many bytes it took. `HwUartPort` is
+  gone. `test/port_wasm` drives the uart driver through a native and a
+  .wasm port, which gets the bytes in its own memory.
+
 - **Ports are objects** (wasm-rtos-vm decision 68): the kinds
   `hw_gpio_port`, `hw_adc_port`, `hw_dac_port`, `hw_pwm_port` and
   `hw_counter_port` name their methods (`HW_GPIO_CONFIGURE`,

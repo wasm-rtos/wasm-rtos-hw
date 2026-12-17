@@ -368,14 +368,9 @@ void     hw_pulse_complete(uint32_t pin, int      status, uint32_t count);   /* 
 #define HW_UART_STOP_2      0x04U
 #define HW_UART_DATA_7      0x08U
 #define HW_UART_FLOW_RTS_CTS 0x10U
-typedef struct HwUartPort
-{
-    WmPart part;   /* hw_uart_port */
-    void* context;
-    int      (*configure)(void* context, uint32_t uart, uint32_t baud, uint32_t format, uint32_t* out_baud);
-    int      (*write)(void* context, uint32_t uart, const uint8_t* data, uint32_t size, uint32_t* out_written);
-    void (*close)(void* context, uint32_t uart);   /* may be NULL */
-} HwUartPort;
+/* The port: an object (wm.h) of kind hw_uart_port. configure(uart, baud, format) i(iii) answers the baud
+   set (0: as asked); write(uart, data) i(ib) how many bytes its buffer took; close(uart) v(i) may be NULL. */
+enum { HW_UART_CONFIGURE, HW_UART_WRITE, HW_UART_CLOSE };
 typedef struct HwUart { WmPart part; const char* name; uint32_t number; uint32_t max_baud; } HwUart;
 /* From its interrupt handler: */
 void hw_uart_receive(uint32_t uart, const uint8_t* data, uint32_t size);
@@ -777,7 +772,7 @@ int32_t wr_dac_get(int32_t output, uint32_t property);
 | `dac` | the DAC port (`WmObject`), `HwDacChannel` | `HW_DAC_MAX` (4) |
 | `pwm` | the PWM port (`WmObject`) | `HW_PWM_MAX` (8): outputs at once, on GPIO pins with `HW_GPIO_CAN_PWM` |
 | `pulse` | `HwPulsePort` | `HW_PULSE_MAX` (4): channels at once, on GPIO pins with `HW_GPIO_CAN_PULSE` |
-| `uart` | `HwUartPort`, `HwUart` | `HW_UART_MAX` / `HW_UART_RX_BUFFER` (4 / 256): ports, and received bytes kept per port |
+| `uart` | `hw_uart_port` (an object), `HwUart` | `HW_UART_MAX` / `HW_UART_RX_BUFFER` (4 / 256): ports, and received bytes kept per port |
 | `counter` | the counter port (`WmObject`), `HwCounter` | `HW_COUNTER_MAX` / `HW_COUNTER_POLL_MS` (4 / 10): counters, and how often the library reads watched counters whose hardware cannot watch |
 
 The `*_MAX` limits are slots: each costs a pointer. A pin, display, input
