@@ -77,14 +77,20 @@ extern const WmReasonTexts hw_error_texts;
 #define HW_GPIO_MAX_NAMES 64U
 #endif
 
-typedef struct HwGpioPort
+/*
+ * The board's port of pins: an object (wm.h, WmObject) of kind
+ * hw_gpio_port, native or a .wasm module's exports (wm_object_wasm). Its
+ * methods, by these indexes:
+ *   configure(pin, flags) i(ii)  set a pin up (HW_GPIO_* flags): 0, or a negative error; may be NULL
+ *   write(pin, level)     i(ii)  drive it, level 0 or 1: 0, or a negative error
+ *   read(pin)             i(i)   its level, 0 or 1, or a negative error
+ */
+enum
 {
-    WmPart part;   /* hw_gpio_port */
-    void* context;
-    int (*configure)(void* context, uint32_t pin, uint32_t flags);
-    int (*write)(void* context, uint32_t pin, uint8_t level);
-    int (*read)(void* context, uint32_t pin, uint8_t* out_level);
-} HwGpioPort;
+    HW_GPIO_CONFIGURE,
+    HW_GPIO_WRITE,
+    HW_GPIO_READ
+};
 /* A pin of the board, under the name programs open it by (kind hw_pin). */
 typedef struct HwPin
 {
@@ -514,13 +520,14 @@ typedef struct HwAdcInfo
     uint32_t full_scale_mv;    /* the voltage of the largest raw value */
 } HwAdcInfo;
 
-typedef struct HwAdcPort
-{
-    WmPart part;   /* hw_adc_port */
-    void* context;
-    int (*read)(void* context, uint32_t channel, uint32_t* out_raw);
-    int (*read_mv)(void* context, uint32_t channel, uint32_t* out_mv);
-} HwAdcPort;
+/*
+ * The board's ADC port: an object (wm.h, WmObject) of kind hw_adc_port.
+ * Its methods, by these indexes, each answering a negative error or:
+ *   read(channel)     i(i)  the raw reading
+ *   read_mv(channel)  i(i)  calibrated millivolts; may be NULL, or answer
+ *                           -WM_EUNSUPPORTED: the raw reading on the scale
+ */
+enum { HW_ADC_READ, HW_ADC_READ_MV };
 typedef struct HwAdcChannel
 {
     WmPart part;   /* hw_adc_channel */
@@ -553,14 +560,14 @@ typedef struct HwDacInfo
     uint32_t full_scale_mv;
 } HwDacInfo;
 
-typedef struct HwDacPort
-{
-    WmPart part;   /* hw_dac_port */
-    void* context;
-    int (*start)(void* context, uint32_t channel);
-    int (*write)(void* context, uint32_t channel, uint32_t raw);
-    void (*stop)(void* context, uint32_t channel);
-} HwDacPort;
+/*
+ * The board's DAC port: an object (wm.h, WmObject) of kind hw_dac_port.
+ * Its methods, by these indexes:
+ *   start(channel)       i(i)   turn the output on: 0 or a negative error; may be NULL
+ *   write(channel, raw)  i(ii)  0 or a negative error
+ *   stop(channel)        v(i)
+ */
+enum { HW_DAC_START, HW_DAC_WRITE, HW_DAC_STOP };
 /* Under its pin's GPIO name ("gpio25"), the library takes the pin while a program uses it. */
 typedef struct HwDacChannel
 {
@@ -584,15 +591,15 @@ uint32_t hw_dac_get_owner(uint32_t channel);
  */
 #define HW_PWM_DUTY_MAX 65535U
 
-typedef struct HwPwmPort
-{
-    WmPart part;   /* hw_pwm_port */
-    void* context;
-    int (*start)(void* context, uint32_t pin, uint32_t frequency_hz, uint32_t duty, uint32_t* out_frequency_hz);
-    int (*set_duty)(void* context, uint32_t pin, uint32_t duty);
-    int (*set_frequency)(void* context, uint32_t pin, uint32_t frequency_hz, uint32_t* out_frequency_hz);
-    void (*stop)(void* context, uint32_t pin);
-} HwPwmPort;
+/*
+ * The board's PWM port: an object (wm.h, WmObject) of kind hw_pwm_port.
+ * Its methods, by these indexes, each answering a negative error or:
+ *   start(pin, frequency_hz, duty)    i(iii)  the frequency it runs at (0: as asked)
+ *   set_duty(pin, duty)               i(ii)   0
+ *   set_frequency(pin, frequency_hz)  i(ii)   the frequency it runs at (0: as asked); may be NULL
+ *   stop(pin)                         v(i)
+ */
+enum { HW_PWM_START, HW_PWM_SET_DUTY, HW_PWM_SET_FREQUENCY, HW_PWM_STOP };
 extern const WmPartKind hw_pwm_port;
 
 /*
@@ -689,17 +696,17 @@ typedef struct HwCounterInfo
     uint32_t max_hz;   /* the fastest edges it counts, 0 when unknown */
 } HwCounterInfo;
 
-typedef struct HwCounterPort
-{
-    WmPart part;   /* hw_counter_port */
-    void* context;
-    int (*start)(void* context, uint32_t unit, uint32_t mode, uint32_t filter_ns, uint32_t* out_filter_ns);
-    int (*read)(void* context, uint32_t unit, int32_t* out_count);
-    int (*write)(void* context, uint32_t unit, int32_t count);
-    /* May be NULL. */
-    int (*watch)(void* context, uint32_t unit, int32_t low, int32_t high);
-    void (*stop)(void* context, uint32_t unit);
-} HwCounterPort;
+/*
+ * The board's counter port: an object (wm.h, WmObject) of kind
+ * hw_counter_port. Its methods, by these indexes, each answering a
+ * negative error or:
+ *   start(unit, mode, filter_ns)  i(iii)  the filter it applies, in ns
+ *   read(unit)                    I(i)    the count's 32 bits (an i64: any count, and errors below 0)
+ *   write(unit, count)            i(ii)   0
+ *   watch(unit, low, high)        i(iii)  0; may be NULL: the library reads the count now and then
+ *   stop(unit)                    v(i)
+ */
+enum { HW_COUNTER_START, HW_COUNTER_READ, HW_COUNTER_WRITE, HW_COUNTER_WATCH, HW_COUNTER_STOP };
 typedef struct HwCounter
 {
     WmPart part;   /* hw_counter */
@@ -781,7 +788,8 @@ void hw_pulse_complete(uint32_t pin, int status, uint32_t count);
  * second name needs the same capabilities and options. wm_part_failed
  * names the part.
  *
- *     static const HwGpioPort gpio = { &hw_gpio_port, NULL, configure, write, read };
+ *     static const WmMethodCall pins[] = { configure, write, read };
+ *     static const WmObject gpio = { &hw_gpio_port, pins };
  *     static const HwPin led = { &hw_pin, "led", 2, HW_GPIO_CAN_OUTPUT, HW_GPIO_ACTIVE_LOW };
  *     static const HwSpiBus spi0 = { &hw_spi_bus, "spi0", 0, 20000000 };
  *     static const WmPart* const board[] = { &gpio.part, &led.part, &spi.part, &spi0.part };

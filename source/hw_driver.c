@@ -105,7 +105,7 @@ static int hw_driver_attach(WmEngine* engine, const WmPart* part)
     return hw_part_result(engine, hw_driver_add((const HwDriver*)part));
 }
 
-const WmPartKind hw_driver = {"driver", hw_driver_attach, NULL, 0, 1};
+const WmPartKind hw_driver = {.name = "driver", .attach = hw_driver_attach, .default_engine = 1};
 
 uint32_t hw_driver_count(void)
 {

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Ports are objects** (wasm-rtos-vm decision 68): the kinds
+  `hw_gpio_port`, `hw_adc_port`, `hw_dac_port`, `hw_pwm_port` and
+  `hw_counter_port` name their methods (`HW_GPIO_CONFIGURE`,
+  `HW_ADC_READ`…), and a port is a `WmObject`, native or made of a .wasm
+  module's exports with `wm_object_wasm`; a method a port may lack is
+  NULL in either. `HwGpioPort`, `HwAdcPort`, `HwDacPort`, `HwPwmPort`
+  and `HwCounterPort` are gone. `test/port_wasm` drives the gpio driver
+  through both.
+
 - **Ports and devices are the default engine's**: every kind of the
   devices is marked `default_engine` (wasm-rtos-vm decision 67), so
   another engine refuses it before it replaces a port or registers a

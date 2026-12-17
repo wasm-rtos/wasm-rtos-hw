@@ -28,18 +28,20 @@ enum
 static uint8_t g_levels[32];
 static unsigned g_led_on, g_idles;
 
-static int pin_configure(void* context, uint32_t pin, uint32_t flags)
+/* The board's gpio port (hw.h): configure(pin, flags), write(pin, level), read(pin). */
+static int64_t pin_configure(const WmObject* self, uint32_t method, const uint32_t* args)
 {
-    (void)context;
-    if (pin == BUTTON)
-        g_levels[pin] = 1; /* pulled up */
-    (void)flags;
+    (void)self, (void)method;
+    if (args[0] == BUTTON)
+        g_levels[BUTTON] = 1; /* pulled up */
     return 0;
 }
 
-static int pin_write(void* context, uint32_t pin, uint8_t level)
+static int64_t pin_write(const WmObject* self, uint32_t method, const uint32_t* args)
 {
-    (void)context;
+    (void)self, (void)method;
+    uint32_t pin = args[0];
+    uint8_t level = (uint8_t)args[1];
     if (pin == LED && level && !g_levels[pin])
         ++g_led_on;
     g_levels[pin] = level;
@@ -49,18 +51,17 @@ static int pin_write(void* context, uint32_t pin, uint8_t level)
 /* A port attached alone before the board's, then detached: it must not take the board's port with it. */
 static unsigned g_stale_writes;
 
-static int stale_write(void* context, uint32_t pin, uint8_t level)
+static int64_t stale_write(const WmObject* self, uint32_t method, const uint32_t* args)
 {
-    (void)context, (void)pin, (void)level;
+    (void)self, (void)method, (void)args;
     ++g_stale_writes;
     return 0;
 }
 
-static int pin_read(void* context, uint32_t pin, uint8_t* out_level)
+static int64_t pin_read(const WmObject* self, uint32_t method, const uint32_t* args)
 {
-    (void)context;
-    *out_level = g_levels[pin];
-    return 0;
+    (void)self, (void)method;
+    return g_levels[args[0]];
 }
 
 static uint32_t now_ms(void)
@@ -108,8 +109,10 @@ static int resolve(void* context, const char* module, uint32_t module_length, co
 
 int main(void)
 {
-    static const HwGpioPort gpio = {&hw_gpio_port, NULL, pin_configure, pin_write, pin_read};
-    static const HwGpioPort stale = {&hw_gpio_port, NULL, NULL, stale_write, pin_read};
+    static const WmMethodCall pins[] = {pin_configure, pin_write, pin_read};
+    static const WmMethodCall stale_pins[] = {pin_configure, stale_write, pin_read};
+    static const WmObject gpio = {&hw_gpio_port, pins};
+    static const WmObject stale = {&hw_gpio_port, stale_pins};
     static const HwPin led = {&hw_pin, "led", LED, HW_GPIO_CAN_OUTPUT, 0};
     static const HwPin button = {&hw_pin, "button", BUTTON, HW_GPIO_CAN_INPUT | HW_GPIO_CAN_PULL_UP | HW_GPIO_CAN_EDGES, 0};
     /* The board as parts: the port before its pins. */

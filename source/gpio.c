@@ -1,6 +1,6 @@
 /*
  * GPIO: pins the platform registers by name, lent to one program at a time.
- * The library knows no hardware; the platform's HwGpioPort drives the pins.
+ * The library knows no hardware; the platform's gpio port (an object, hw.h) drives the pins.
  */
 
 #include "hw_internal.h"
@@ -43,17 +43,14 @@ typedef struct HwGpioName
 } HwGpioName;
 
 /* Only slots: what the board registers is allocated, so unused capacity costs a pointer. */
-/* No port: every function NULL, as a port cleared to zeros was. */
-static const HwGpioPort hw_gpio_no_port;
 
 static struct
 {
     HwGpioPin* pins[HW_GPIO_MAX_PINS];
     HwGpioName* names[HW_GPIO_MAX_NAMES];
 } g_gpio;
-/* The port listed (it stays while attached), or the empty one: never NULL. A variable of its own, so the
- * state above stays zeros (.bss) and only this pointer has an initial value. */
-static const HwGpioPort* g_gpio_port = &hw_gpio_no_port;
+/* The port listed (it stays while attached), or NULL. */
+static const WmObject* g_gpio_port;
 
 static HwGpioPin* hw_gpio_pin(uint32_t id)
 {
@@ -104,9 +101,12 @@ static uint32_t hw_gpio_port_flags(const HwGpioPin* pin)
 
 static int hw_gpio_configure(const HwGpioPin* pin)
 {
-    return g_gpio_port->configure != NULL
-        ? g_gpio_port->configure(g_gpio_port->context, pin->pin, hw_gpio_port_flags(pin))
-        : 0;
+    uint32_t args[2] = {pin->pin, hw_gpio_port_flags(pin)};
+    int32_t answer = g_gpio_port->calls[HW_GPIO_CONFIGURE] != NULL
+                         ? (int32_t)wm_object_call(g_gpio_port, HW_GPIO_CONFIGURE, args)
+                         : 0;
+
+    return answer < 0 ? answer : 0;
 }
 
 /* A mode the program may ask for on this pin. */
@@ -132,14 +132,9 @@ static int hw_gpio_check_flags(const HwGpioPin* pin, uint32_t flags)
     return 0;
 }
 
-int hw_gpio_port_set(const HwGpioPort* port)
+int hw_gpio_port_set(const WmObject* port)
 {
-    if (port == NULL)
-    {
-        g_gpio_port = &hw_gpio_no_port;
-        return 0;
-    }
-    if (port->write == NULL || port->read == NULL)
+    if (port != NULL && (port->calls[HW_GPIO_WRITE] == NULL || port->calls[HW_GPIO_READ] == NULL))
     {
         return -WM_EINVAL;
     }
@@ -314,7 +309,7 @@ int hw_gpio_open(const char* name, uint32_t length, uint32_t flags, uint32_t* ou
     HwGpioPin* pin = entry != NULL ? g_gpio.pins[entry->pin - 1U] : NULL;
     int status = 0;
 
-    if (g_gpio_port == &hw_gpio_no_port)
+    if (g_gpio_port == NULL)
     {
         return -WM_EUNSUPPORTED;
     }
@@ -412,7 +407,7 @@ void hw_gpio_close(uint32_t id)
     pin->watch = 0U;
     pin->events = 0U;
     pin->owner = 0U;
-    if ((g_gpio_port != &hw_gpio_no_port))
+    if (g_gpio_port != NULL)
     {
         (void)hw_gpio_configure(pin);
     }
@@ -421,9 +416,10 @@ void hw_gpio_close(uint32_t id)
 int hw_gpio_set(uint32_t id, uint32_t level)
 {
     HwGpioPin* pin = hw_gpio_pin(id);
-    int status = 0;
+    uint32_t args[2];
+    int32_t answer = 0;
 
-    if (pin == NULL || g_gpio_port == &hw_gpio_no_port)
+    if (pin == NULL || g_gpio_port == NULL)
     {
         return -WM_EINVAL;
     }
@@ -431,30 +427,35 @@ int hw_gpio_set(uint32_t id, uint32_t level)
     {
         return -WM_EINVAL;
     }
-    status = g_gpio_port->write(g_gpio_port->context, pin->pin, (uint8_t)(level ^ hw_gpio_inverted(pin)));
-    if (status == 0)
+    args[0] = pin->pin;
+    args[1] = level ^ hw_gpio_inverted(pin);
+    answer = (int32_t)wm_object_call(g_gpio_port, HW_GPIO_WRITE, args);
+    if (answer < 0)
     {
-        pin->level = (uint8_t)level;
+        return answer;
     }
-    return status;
+    pin->level = (uint8_t)level;
+    return 0;
 }
 
 int hw_gpio_get(uint32_t id, uint32_t* out_level)
 {
     HwGpioPin* pin = hw_gpio_pin(id);
-    uint8_t level = 0U;
-    int status = 0;
+    uint32_t args[1];
+    int32_t answer = 0;
 
-    if (pin == NULL || g_gpio_port == &hw_gpio_no_port)
+    if (pin == NULL || g_gpio_port == NULL)
     {
         return -WM_EINVAL;
     }
-    status = g_gpio_port->read(g_gpio_port->context, pin->pin, &level);
-    if (status == 0)
+    args[0] = pin->pin;
+    answer = (int32_t)wm_object_call(g_gpio_port, HW_GPIO_READ, args);
+    if (answer < 0)
     {
-        *out_level = (uint32_t)((level != 0U) ^ hw_gpio_inverted(pin));
+        return answer;
     }
-    return status;
+    *out_level = (uint32_t)((answer != 0) ^ hw_gpio_inverted(pin));
+    return 0;
 }
 
 int hw_gpio_set_mode(uint32_t id, uint32_t flags)
@@ -463,7 +464,7 @@ int hw_gpio_set_mode(uint32_t id, uint32_t flags)
     uint32_t previous = 0U;
     int status = 0;
 
-    if (pin == NULL || g_gpio_port == &hw_gpio_no_port)
+    if (pin == NULL || g_gpio_port == NULL)
     {
         return -WM_EINVAL;
     }
@@ -492,7 +493,7 @@ int hw_gpio_watch(uint32_t id, uint32_t edges)
     uint32_t previous = 0U;
     int status = 0;
 
-    if (pin == NULL || g_gpio_port == &hw_gpio_no_port || (edges & ~HW_GPIO_GUEST_EDGES) != 0U)
+    if (pin == NULL || g_gpio_port == NULL || (edges & ~HW_GPIO_GUEST_EDGES) != 0U)
     {
         return -WM_EINVAL;
     }
@@ -550,7 +551,7 @@ void hw_gpio_shutdown(void)
         free(g_gpio.names[index]);
     }
     memset(&g_gpio, 0, sizeof(g_gpio));
-    g_gpio_port = &hw_gpio_no_port;
+    g_gpio_port = NULL;
 }
 
 uint32_t hw_gpio_wake_pins(HwGpioWake* out, uint32_t max)
@@ -639,7 +640,7 @@ static void hw_gpio_restore(HwSystemStream* stream)
         }
         entry = hw_gpio_find_name(name, length);
         pin = entry != NULL ? g_gpio.pins[entry->pin - 1U] : NULL;
-        if (pin == NULL || g_gpio_port == &hw_gpio_no_port)
+        if (pin == NULL || g_gpio_port == NULL)
         {
             hw_host_system_device(stream, &hw_gpio_driver, old_id, 0U, 0U);
             continue;
@@ -830,13 +831,13 @@ const HwDriver hw_gpio_driver =
 
 static int hw_gpio_port_attach(WmEngine* engine, const WmPart* part)
 {
-    return hw_part_result(engine, hw_gpio_port_set((const HwGpioPort*)part));
+    return hw_part_result(engine, hw_gpio_port_set((const WmObject*)part));
 }
 
 /* Only the port this part set: one attached since stays. */
 static int hw_gpio_port_detach(WmEngine* engine, const WmPart* part)
 {
-    return g_gpio_port == (const HwGpioPort*)part ? hw_part_result(engine, hw_gpio_port_set(NULL)) : 0;
+    return g_gpio_port == (const WmObject*)part ? hw_part_result(engine, hw_gpio_port_set(NULL)) : 0;
 }
 
 static int hw_pin_part_attach(WmEngine* engine, const WmPart* part)
@@ -845,5 +846,10 @@ static int hw_pin_part_attach(WmEngine* engine, const WmPart* part)
     return hw_part_result(engine, hw_gpio_add_pin(p->name, p->pin, p->capabilities, p->options));
 }
 
-const WmPartKind hw_gpio_port = {"gpio port", hw_gpio_port_attach, hw_gpio_port_detach, 0, 1};
-const WmPartKind hw_pin = {"pin", hw_pin_part_attach, NULL, 0, 1};
+/* The port's methods, in the order of hw.h's HW_GPIO_* indexes. */
+static const WmMethod hw_gpio_port_methods[] = {{"configure", "i(ii)"}, {"write", "i(ii)"}, {"read", "i(i)"}};
+
+const WmPartKind hw_gpio_port = {.name = "gpio port", .attach = hw_gpio_port_attach, .detach = hw_gpio_port_detach,
+                                 .default_engine = 1, .methods = hw_gpio_port_methods,
+                                 .method_count = WM_COUNT(hw_gpio_port_methods)};
+const WmPartKind hw_pin = {.name = "pin", .attach = hw_pin_part_attach, .default_engine = 1};

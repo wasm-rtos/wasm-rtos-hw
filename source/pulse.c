@@ -651,4 +651,5 @@ static int hw_pulse_port_detach(WmEngine* engine, const WmPart* part)
     return g_pulse_port == (const HwPulsePort*)part ? hw_part_result(engine, hw_pulse_port_set(NULL)) : 0;
 }
 
-const WmPartKind hw_pulse_port = {"pulse port", hw_pulse_port_attach, hw_pulse_port_detach, 0, 1};
+const WmPartKind hw_pulse_port = {.name = "pulse port", .attach = hw_pulse_port_attach, .detach = hw_pulse_port_detach,
+                                  .default_engine = 1};

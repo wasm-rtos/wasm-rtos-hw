@@ -16,10 +16,10 @@ enum
 /* A driver cannot save now, for a reason of hw_reasons.def. */
 #define HW_REFUSE(stream, name) hw_host_system_refuse((stream), HW_CODE_OF_##name, HW_REASON_##name)
 
-/* ---- What the parts attach (hw.h: HwGpioPort, HwPin, ...; a board lists parts) -------------------------- */
+/* ---- What the parts attach (hw.h: the gpio port, HwPin, ...; a board lists parts) -------------------------- */
 
 /* NULL removes the port; programs then get -WR_EUNSUPPORTED. */
-int hw_gpio_port_set(const HwGpioPort* port);
+int hw_gpio_port_set(const WmObject* port);
 
 /*
  * Make a pin available to programs under name. Registering another name for
@@ -61,24 +61,24 @@ int hw_onewire_port_set(const HwOneWirePort* port);
  */
 int hw_onewire_add_bus(const char* name, uint32_t bus);
 
-int hw_adc_port_set(const HwAdcPort* port);
+int hw_adc_port_set(const WmObject* port);
 
 /* -WM_EINUSE when the name or number is taken, -WM_ELIMIT past HW_ADC_MAX. */
 int hw_adc_add_channel(const char* name, uint32_t channel, const HwAdcInfo* info);
 
-int hw_dac_port_set(const HwDacPort* port);
+int hw_dac_port_set(const WmObject* port);
 
 /* -WM_EINUSE when the name or number is taken, -WM_ELIMIT past HW_DAC_MAX. */
 int hw_dac_add_channel(const char* name, uint32_t channel, const HwDacInfo* info);
 
-int hw_pwm_port_set(const HwPwmPort* port);
+int hw_pwm_port_set(const WmObject* port);
 
 int hw_uart_port_set(const HwUartPort* port);
 
 /* max_baud caps what programs ask for (0: no cap). -WM_EINUSE or -WM_ELIMIT as above. */
 int hw_uart_add(const char* name, uint32_t uart, uint32_t max_baud);
 
-int hw_counter_port_set(const HwCounterPort* port);
+int hw_counter_port_set(const WmObject* port);
 
 /* -WM_EINUSE when the name or number is taken, -WM_ELIMIT past HW_COUNTER_MAX. */
 int hw_counter_add(const char* name, uint32_t unit, const HwCounterInfo* info);
@@ -93,6 +93,7 @@ void hw_bus_trace_set(HwBusTraceFunction function, void* context);
 
 /* A setup call's status as a part's result, failing in engine (hw_driver.c). */
 int hw_part_result(WmEngine* engine, int status);
+
 
 /* ---- GPIO for programs (gpio.c) -------------------------------------------- */
 

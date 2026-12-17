@@ -18,16 +18,13 @@ typedef struct HwAdcChannelState
     HwAdcInfo info;
 } HwAdcChannelState;
 
-/* No port: every function NULL, as a port cleared to zeros was. */
-static const HwAdcPort hw_adc_no_port;
 
 static struct
 {
     HwAdcChannelState* channels[HW_ADC_MAX];
 } g_adc;
-/* The port listed (it stays while attached), or the empty one: never NULL. A variable of its own, so the
- * state above stays zeros (.bss) and only this pointer has an initial value. */
-static const HwAdcPort* g_adc_port = &hw_adc_no_port;
+/* The port listed (it stays while attached), or NULL. */
+static const WmObject* g_adc_port;
 
 static HwAdcChannelState* hw_adc_slot(uint32_t id)
 {
@@ -39,14 +36,14 @@ static uint32_t hw_adc_max_raw(const HwAdcChannelState* channel)
     return channel->info.resolution_bits >= 32U ? UINT32_MAX : (1U << channel->info.resolution_bits) - 1U;
 }
 
-int hw_adc_port_set(const HwAdcPort* port)
+int hw_adc_port_set(const WmObject* port)
 {
     if (port == NULL)
     {
-        g_adc_port = &hw_adc_no_port;
+        g_adc_port = NULL;
         return 0;
     }
-    if (port->read == NULL)
+    if (port->calls[HW_ADC_READ] == NULL)
     {
         return -WM_EINVAL;
     }
@@ -108,7 +105,7 @@ int hw_adc_open(const char* name, uint32_t length, uint32_t* out_id)
     uint8_t any = 0U;
     uint32_t index = 0U;
 
-    if (g_adc_port == &hw_adc_no_port)
+    if (g_adc_port == NULL)
     {
         return -WM_EUNSUPPORTED;
     }
@@ -128,22 +125,25 @@ int hw_adc_open(const char* name, uint32_t length, uint32_t* out_id)
 int hw_adc_read(uint32_t id, uint32_t* out_raw)
 {
     HwAdcChannelState* channel = hw_adc_slot(id);
-    int status = 0;
+    uint32_t args[1];
+    int32_t raw = 0;
 
     if (channel == NULL)
     {
         return -WM_EINVAL;
     }
-    if (g_adc_port == &hw_adc_no_port)
+    if (g_adc_port == NULL)
     {
         return -WM_EUNSUPPORTED;
     }
-    status = g_adc_port->read(g_adc_port->context, channel->channel, out_raw);
-    if (status == 0 && *out_raw > hw_adc_max_raw(channel))
+    args[0] = channel->channel;
+    raw = (int32_t)wm_object_call(g_adc_port, HW_ADC_READ, args);
+    if (raw < 0)
     {
-        *out_raw = hw_adc_max_raw(channel);
+        return raw;
     }
-    return status;
+    *out_raw = (uint32_t)raw > hw_adc_max_raw(channel) ? hw_adc_max_raw(channel) : (uint32_t)raw;
+    return 0;
 }
 
 /* The port's calibrated reading, or the raw value on the channel's scale, rounded. */
@@ -157,16 +157,22 @@ int hw_adc_read_mv(uint32_t id, uint32_t* out_mv)
     {
         return -WM_EINVAL;
     }
-    if (g_adc_port == &hw_adc_no_port)
+    if (g_adc_port == NULL)
     {
         return -WM_EUNSUPPORTED;
     }
-    if (g_adc_port->read_mv != NULL)
+    if (g_adc_port->calls[HW_ADC_READ_MV] != NULL)
     {
-        status = g_adc_port->read_mv(g_adc_port->context, channel->channel, out_mv);
-        if (status != -WM_EUNSUPPORTED)
+        uint32_t args[1] = {channel->channel};
+        int32_t mv = (int32_t)wm_object_call(g_adc_port, HW_ADC_READ_MV, args);
+        if (mv != -WM_EUNSUPPORTED)
         {
-            return status;
+            if (mv < 0)
+            {
+                return mv;
+            }
+            *out_mv = (uint32_t)mv;
+            return 0;
         }
     }
     status = hw_adc_read(id, &raw);
@@ -204,7 +210,7 @@ void hw_adc_shutdown(void)
         free(g_adc.channels[index]);
     }
     memset(&g_adc, 0, sizeof(g_adc));
-    g_adc_port = &hw_adc_no_port;
+    g_adc_port = NULL;
 }
 
 /* ---------------------------------------------------------------------------
@@ -255,7 +261,7 @@ static void hw_adc_restore(HwSystemStream* stream)
         }
         if (hw_host_system_ok(stream))
         {
-            hw_host_system_device(stream, &hw_adc_driver, old_id, (g_adc_port != &hw_adc_no_port) ? id : 0U, 0U);
+            hw_host_system_device(stream, &hw_adc_driver, old_id, g_adc_port != NULL ? id : 0U, 0U);
         }
     }
 }
@@ -371,13 +377,13 @@ const HwDriver hw_adc_driver =
 
 static int hw_adc_port_attach(WmEngine* engine, const WmPart* part)
 {
-    return hw_part_result(engine, hw_adc_port_set((const HwAdcPort*)part));
+    return hw_part_result(engine, hw_adc_port_set((const WmObject*)part));
 }
 
 /* Only the port this part set: one attached since stays. */
 static int hw_adc_port_detach(WmEngine* engine, const WmPart* part)
 {
-    return g_adc_port == (const HwAdcPort*)part ? hw_part_result(engine, hw_adc_port_set(NULL)) : 0;
+    return g_adc_port == (const WmObject*)part ? hw_part_result(engine, hw_adc_port_set(NULL)) : 0;
 }
 
 static int hw_adc_channel_part_attach(WmEngine* engine, const WmPart* part)
@@ -386,5 +392,10 @@ static int hw_adc_channel_part_attach(WmEngine* engine, const WmPart* part)
     return hw_part_result(engine, hw_adc_add_channel(p->name, p->channel, p->info));
 }
 
-const WmPartKind hw_adc_port = {"adc port", hw_adc_port_attach, hw_adc_port_detach, 0, 1};
-const WmPartKind hw_adc_channel = {"adc channel", hw_adc_channel_part_attach, NULL, 0, 1};
+/* The port's methods, in the order of hw.h's HW_ADC_* indexes. */
+static const WmMethod hw_adc_port_methods[] = {{"read", "i(i)"}, {"read_mv", "i(i)"}};
+
+const WmPartKind hw_adc_port = {.name = "adc port", .attach = hw_adc_port_attach, .detach = hw_adc_port_detach,
+                                .default_engine = 1, .methods = hw_adc_port_methods,
+                                .method_count = WM_COUNT(hw_adc_port_methods)};
+const WmPartKind hw_adc_channel = {.name = "adc channel", .attach = hw_adc_channel_part_attach, .default_engine = 1};
