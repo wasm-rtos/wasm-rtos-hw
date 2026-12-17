@@ -50,7 +50,8 @@ writes rows, and `flush` is for displays that buffer (e-paper, a frame
 sent whole).
 
 ```c
-static const HwDisplayPort display = { &hw_display_port, NULL, lcd_write, lcd_fill, NULL, lcd_backlight };
+static const WmMethodCall lcd_calls[] = { lcd_write, lcd_fill, NULL, lcd_backlight };   /* no flush */
+static const WmObject display = { &hw_display_port, lcd_calls };
 static const HwDisplayInfo round_lcd = {
     .width = 240, .height = 240, .shape = HW_DISPLAY_ROUND, .format = HW_DISPLAY_RGB565, .dpi = 260,
     .formats = HW_DISPLAY_FORMAT_BIT(HW_DISPLAY_RGB565), .has_brightness = 1, .brightness = 200,
@@ -161,16 +162,19 @@ interrupt handler.
 Pins with `HW_GPIO_CAN_PULSE` can send and capture timed pulse trains
 through a pulse port backed by hardware made for it: the ESP32's RMT, the
 RP2040's PIO, a timer with DMA. Items are a level bit and nanoseconds; the
-port rounds to its tick (`resolution_ns`). `send_bits` encodes bytes bit by
+port rounds to its tick (its `resolution`). `send_bits` encodes bytes bit by
 bit on the fly, as an RMT bytes encoder does, so 300 addressable LEDs take
 900 bytes, not 28 KB of items. Like background bus transfers, the port may
 return `-WM_EINPROGRESS` and report the end with `hw_pulse_complete`
 (interrupt-safe); `finish` must end the work at once, and `receive` times
-its own timeout.
+its own timeout. The buffers it keeps past `-WM_EINPROGRESS` are a native
+port's: a .wasm port has its copies only during the call, so it ends its
+work there.
 
 ```c
-static const HwPulsePort rmt = { &hw_pulse_port, NULL, rmt_configure, rmt_send, rmt_send_bits, rmt_receive,
-                                 rmt_finish, rmt_release, 25 /* ns per tick at 40 MHz */ };
+static const WmMethodCall rmt_calls[] = { rmt_configure, rmt_send, rmt_send_bits, rmt_receive,
+                                          rmt_finish, rmt_release, rmt_resolution /* 25 ns at 40 MHz */ };
+static const WmObject rmt = { &hw_pulse_port, rmt_calls };
 static const HwPin strip = { &hw_pin, "strip", 18, HW_GPIO_CAN_OUTPUT | HW_GPIO_CAN_PULSE, 0 };
 static const HwPin ir_in = { &hw_pin, "ir-in", 19, HW_GPIO_CAN_INPUT | HW_GPIO_CAN_PULSE, 0 };
 ```

@@ -170,24 +170,23 @@ typedef struct HwDisplayInfo
 } HwDisplayInfo;
 
 /*
- * write puts a rectangle of pixels on the display; pixels is valid only
- * during the call. fill paints a rectangle one color (a pixel value in
- * format); without it, or when it returns -WM_EUNSUPPORTED for that
- * display or format, the library writes rows. flush makes everything written
- * visible: a port that buffers (e-paper, a frame it sends whole) shows it
- * now; one that writes the panel directly may leave it NULL.
+ * The board's display port: an object (wm.h, WmObject) of kind
+ * hw_display_port, native or a .wasm module's exports. Its methods, by
+ * these indexes, each answering 0 or a negative error:
+ *   write(display, x, y, width, height, format, pixels)  i(iiiiiib)
+ *       puts a rectangle of pixels (a buffer, valid only during the call)
+ *   fill(display, x, y, width, height, format, color)    i(iiiiiii)
+ *       paints a rectangle one color (a pixel value in format); may be
+ *       NULL, or answer -WM_EUNSUPPORTED for that display or format: the
+ *       library then writes rows
+ *   flush(display)                                       i(i)
+ *       makes everything written visible: a port that buffers (e-paper, a
+ *       frame it sends whole) shows it now; one that writes the panel
+ *       directly may lack it (NULL)
+ *   set_brightness(display, level)                       i(ii)
+ *       level 0-255; may be NULL
  */
-typedef struct HwDisplayPort
-{
-    WmPart part;   /* hw_display_port */
-    void* context;
-    int (*write)(void* context, uint32_t display, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
-                      uint32_t format, const void* pixels, uint32_t size);
-    int (*fill)(void* context, uint32_t display, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
-                     uint32_t format, uint32_t color);
-    int (*flush)(void* context, uint32_t display);
-    int (*set_brightness)(void* context, uint32_t display, uint8_t level);
-} HwDisplayPort;
+enum { HW_DISPLAY_WRITE, HW_DISPLAY_FILL, HW_DISPLAY_FLUSH, HW_DISPLAY_SET_BRIGHTNESS };
 typedef struct HwDisplay
 {
     WmPart part;   /* hw_display */
@@ -746,29 +745,33 @@ uint32_t hw_counter_get_owner(uint32_t unit);
 #define HW_PULSE_MAX 4U
 #endif
 
-typedef struct HwPulsePort
-{
-    WmPart part;   /* hw_pulse_port */
-    void* context;
-    /* The pin's direction and idle level; -WM_ELIMIT when no channel is free. */
-    int (*configure)(void* context, uint32_t pin, uint32_t flags);
-    /* carrier_hz 0: plain levels; otherwise high items are that carrier (infrared). */
-    int (*send)(void* context, uint32_t pin, const uint32_t* items, uint32_t count, uint32_t carrier_hz);
-    /*
-     * Bytes, most significant bit first: a 0 bit is timing[0] ns high then
-     * timing[1] ns low, a 1 bit timing[2] high then timing[3] low. May be
-     * NULL: programs then get -WR_EUNSUPPORTED.
-     */
-    int (*send_bits)(void* context, uint32_t pin, const uint8_t* data, uint32_t length, const uint32_t timing[4]);
-    /* May be NULL when no pin can capture. Done at once: the items written in *out_count. */
-    int (*receive)(void* context, uint32_t pin, uint32_t* items, uint32_t max, uint32_t idle_ns,
-                        uint32_t timeout_ms, uint32_t* out_count);
-    void (*finish)(void* context, uint32_t pin);
-    /* The pin goes back to the library: stop and free its channel. */
-    void (*release)(void* context, uint32_t pin);
-    /* Nanoseconds of one tick of the hardware, for programs that want to know. */
-    uint32_t resolution_ns;
-} HwPulsePort;
+/*
+ * The board's pulse port: an object (wm.h, WmObject) of kind
+ * hw_pulse_port, native or a .wasm module's exports. Its methods, by these
+ * indexes, each answering 0 or a negative error unless said:
+ *   configure(pin, flags)         i(ii)     the pin's direction and idle level;
+ *                                           -WM_ELIMIT when no channel is free
+ *   send(pin, items, carrier_hz)  i(ibi)    items as bytes (4 each); carrier_hz 0:
+ *                                           plain levels, otherwise high items are
+ *                                           that carrier (infrared)
+ *   send_bits(pin, data, zero_high_ns, zero_low_ns, one_high_ns, one_low_ns)
+ *                                 i(ibiiii) bytes, most significant bit first: a 0 bit
+ *                                           is zero_high_ns high then zero_low_ns low,
+ *                                           a 1 bit the other two; may be NULL
+ *                                           (programs then get -WR_EUNSUPPORTED)
+ *   receive(pin, items, idle_ns, timeout_ms)
+ *                                 i(iBii)   captures into items (4 bytes each): done at
+ *                                           once, how many it wrote; may be NULL when
+ *                                           no pin can capture
+ *   finish(pin)                   v(i)
+ *   release(pin)                  v(i)      the pin goes back to the library: stop and
+ *                                           free its channel
+ *   resolution()                  i()       nanoseconds of one tick of the hardware
+ * A native port may keep its buffers past a -WM_EINPROGRESS until
+ * hw_pulse_complete, as above; a .wasm port has them only during the call.
+ */
+enum { HW_PULSE_PORT_CONFIGURE, HW_PULSE_PORT_SEND, HW_PULSE_PORT_SEND_BITS, HW_PULSE_PORT_RECEIVE,
+       HW_PULSE_PORT_FINISH, HW_PULSE_PORT_RELEASE, HW_PULSE_PORT_RESOLUTION };
 extern const WmPartKind hw_pulse_port;
 
 /*

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **The display and pulse ports are objects** (wasm-rtos-vm decisions 68
+  and 69): `hw_display_port` names `write` `i(iiiiiib)` (the pixels as a
+  buffer), `fill` `i(iiiiiii)`, `flush` `i(i)` and `set_brightness`
+  `i(ii)`, the last three may be NULL (`HW_DISPLAY_WRITE`…);
+  `hw_pulse_port` names `configure` `i(ii)`, `send` `i(ibi)` (the items as
+  bytes), `send_bits` `i(ibiiii)` (the four times as numbers), `receive`
+  `i(iBii)` (it answers how many items it wrote), `finish` and `release`
+  `v(i)`, and `resolution` `i()` in place of `resolution_ns`
+  (`HW_PULSE_PORT_CONFIGURE`…; `HW_PULSE_RECEIVE` is the open flag).
+  `HwDisplayPort` and `HwPulsePort` are gone. `test/port_wasm` drives both
+  drivers through a native and a .wasm port.
+
 - **The uart port is an object** (wasm-rtos-vm decision 69): `hw_uart_port`
   names `configure` `i(iii)`, `write` `i(ib)` (the bytes as a buffer) and
   `close` `v(i)`, which may be NULL (`HW_UART_CONFIGURE`…); configure

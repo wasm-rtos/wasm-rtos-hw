@@ -30,7 +30,7 @@ int hw_gpio_port_set(const WmObject* port);
 int hw_gpio_add_pin(const char* name, uint32_t pin, uint32_t capabilities, uint32_t options);
 
 /* NULL removes the port; programs then get -WR_EUNSUPPORTED. */
-int hw_display_port_set(const HwDisplayPort* port);
+int hw_display_port_set(const WmObject* port);
 
 /*
  * Make display number display available to programs under name.
@@ -83,7 +83,7 @@ int hw_counter_port_set(const WmObject* port);
 /* -WM_EINUSE when the name or number is taken, -WM_ELIMIT past HW_COUNTER_MAX. */
 int hw_counter_add(const char* name, uint32_t unit, const HwCounterInfo* info);
 
-int hw_pulse_port_set(const HwPulsePort* port);
+int hw_pulse_port_set(const WmObject* port);
 
 /* Add a driver; adding it again does nothing. -WM_ELIMIT past HW_MAX_DRIVERS. */
 int hw_driver_add(const HwDriver* driver);
