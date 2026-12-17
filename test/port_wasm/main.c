@@ -6,7 +6,9 @@
  * when made, and every byte of the store, module and instance made for it comes back (the default
  * engine's memory, counted). The same for a uart port, whose write takes bytes (vm decision 69): the
  * uart driver (hw_uart_open, _write, _close) sees the same results, and the bytes each port took are
- * the same.
+ * the same. Then a display port without fill (the library writes rows) and a pulse port whose receive
+ * writes the caller's buffer (B): the display and pulse drivers see the same results, and each port's
+ * memory (the frame; what it was sent) is the same.
  *
  * Built with the devices (source/), single/hw_host_single.c and the interpreter's source/wm_*.c,
  * -I include and the interpreter's include/, -DHW_HAS_SYSTEM=0 (build.sh remakes ports.wasm.h).
@@ -116,6 +118,157 @@ static int64_t uart_close(const WmObject* self, uint32_t method, const uint32_t*
 
 static const WmMethodCall g_uart_calls[] = {uart_configure, uart_write, uart_close};
 static const WmObject g_uart = {&hw_uart_port, g_uart_calls};
+
+/*
+ * The native display port: one display of 4 x 2 pixels in RGB565, its memory as display.wat's (the frame,
+ * 16 bytes, then the flushes at 16 and the brightness at 20); no fill.
+ */
+static uint8_t g_screen[24];
+
+static int64_t display_write(const WmObject* self, uint32_t method, const uint32_t* args)
+{
+    const uint8_t* pixels = (const uint8_t*)wm_args_pointer(args + 6);
+    uint32_t row;
+    (void)self, (void)method;
+    for (row = 0U; row < args[4]; ++row)
+        memcpy(g_screen + (args[2] + row) * 8U + args[1] * 2U, pixels + row * args[3] * 2U, args[3] * 2U);
+    return 0;
+}
+
+static int64_t display_flush(const WmObject* self, uint32_t method, const uint32_t* args)
+{
+    uint32_t flushes;
+    (void)self, (void)method, (void)args;
+    memcpy(&flushes, g_screen + 16, 4U);
+    ++flushes;
+    memcpy(g_screen + 16, &flushes, 4U);
+    return 0;
+}
+
+static int64_t display_brightness(const WmObject* self, uint32_t method, const uint32_t* args)
+{
+    (void)self, (void)method;
+    if (args[1] > 200U)
+        return -WM_EINVAL;
+    memcpy(g_screen + 20, &args[1], 4U);
+    return 0;
+}
+
+static const WmMethodCall g_display_calls[] = {display_write, NULL, display_flush, display_brightness};
+static const WmObject g_display = {&hw_display_port, g_display_calls};
+
+/* The display client: the port attached, then the display driver alone. */
+static uint32_t drive_display(const WmObject* port, int32_t trace[16])
+{
+    static const uint8_t square[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    uint32_t id = 0U, n = 0U;
+    if (wm_part_attach(&port->part) != 0)
+        return 0U;
+    hw_single_enter(1U, NULL, NULL);
+    trace[n++] = hw_display_open("screen", 6, &id);
+    trace[n++] = hw_display_write(id, 1U, 0U, 2U, 2U, HW_DISPLAY_RGB565, square, sizeof(square));
+    /* No fill: rows of write. */
+    trace[n++] = hw_display_fill(id, 0U, 1U, 3U, 1U, HW_DISPLAY_RGB565, 0xABCDU);
+    trace[n++] = hw_display_flush(id);
+    trace[n++] = hw_display_set_brightness(id, 100U);
+    trace[n++] = hw_display_set_brightness(id, 250U);
+    hw_display_close(id);
+    hw_single_leave(1U);
+    trace[n++] = wm_part_detach(&port->part);
+    return n;
+}
+
+/* The native pulse port: what it is sent logged as pulse.wat's (from 0, its length at 252); captures made up. */
+static uint8_t g_pulses[256];
+
+static void pulse_log(const void* data, uint32_t size)
+{
+    uint32_t used;
+    memcpy(&used, g_pulses + 252, 4U);
+    memcpy(g_pulses + used, data, size);
+    used += size;
+    memcpy(g_pulses + 252, &used, 4U);
+}
+
+static int64_t pulse_configure(const WmObject* self, uint32_t method, const uint32_t* args)
+{
+    (void)self, (void)method;
+    return args[0] > 255U ? -WM_EINVAL : 0;
+}
+
+static int64_t pulse_send(const WmObject* self, uint32_t method, const uint32_t* args)
+{
+    (void)self, (void)method;
+    pulse_log(wm_args_pointer(args + 1), args[1 + WM_POINTER_CELLS]);
+    pulse_log(&args[2 + WM_POINTER_CELLS], 4U);
+    return 0;
+}
+
+static int64_t pulse_send_bits(const WmObject* self, uint32_t method, const uint32_t* args)
+{
+    (void)self, (void)method;
+    pulse_log(wm_args_pointer(args + 1), args[1 + WM_POINTER_CELLS]);
+    pulse_log(&args[2 + WM_POINTER_CELLS], 16U);
+    return 0;
+}
+
+static int64_t pulse_receive(const WmObject* self, uint32_t method, const uint32_t* args)
+{
+    uint8_t* items = (uint8_t*)wm_args_pointer(args + 1);
+    uint32_t count = args[1 + WM_POINTER_CELLS] / 4U, i;
+    (void)self, (void)method;
+    count = count < 3U ? count : 3U;
+    for (i = 0U; i < count; ++i)
+    {
+        uint32_t item = args[2 + WM_POINTER_CELLS] + i;
+        memcpy(items + 4U * i, &item, 4U);
+    }
+    return count;
+}
+
+static int64_t pulse_none(const WmObject* self, uint32_t method, const uint32_t* args)
+{
+    (void)self, (void)method, (void)args;
+    return 0;
+}
+
+static int64_t pulse_resolution(const WmObject* self, uint32_t method, const uint32_t* args)
+{
+    (void)self, (void)method, (void)args;
+    return 25;
+}
+
+static const WmMethodCall g_pulse_calls[] = {pulse_configure, pulse_send,  pulse_send_bits, pulse_receive,
+                                             pulse_none,      pulse_none, pulse_resolution};
+static const WmObject g_pulse = {&hw_pulse_port, g_pulse_calls};
+
+/* The pulse client: the port attached, then the pulse driver alone; the items it captured after the trace. */
+static uint32_t drive_pulse(const WmObject* port, int32_t trace[24])
+{
+    static const uint32_t items[3] = {HW_PULSE_HIGH | 500U, 250U, HW_PULSE_HIGH | 1000U};
+    static const uint8_t bits[2] = {0xA5, 0x3C};
+    static const uint32_t timing[4] = {400U, 850U, 800U, 450U};
+    uint32_t out = 0U, in = 0U, value = 0U, count = 0U, captured[4] = {0U, 0U, 0U, 0U}, n = 0U;
+    if (wm_part_attach(&port->part) != 0)
+        return 0U;
+    hw_single_enter(1U, NULL, NULL);
+    trace[n++] = hw_pulse_open("tx", 2, 0U, &out);
+    trace[n++] = hw_pulse_send(out, items, 3U, 38000U);
+    trace[n++] = hw_pulse_send_bits(out, bits, 2U, timing);
+    trace[n++] = hw_pulse_get(out, HW_PULSE_PROP_RESOLUTION, &value);
+    trace[n++] = (int32_t)value;
+    hw_pulse_close(out);
+    trace[n++] = hw_pulse_open("tx", 2, HW_PULSE_RECEIVE, &in);
+    trace[n++] = hw_pulse_receive(in, captured, 4U, 7000U, 10U, &count);
+    trace[n++] = (int32_t)count;
+    trace[n++] = hw_pulse_receive(in, captured, 2U, 9000U, 10U, &count);
+    trace[n++] = (int32_t)count;
+    hw_pulse_close(in);
+    hw_single_leave(1U);
+    trace[n++] = wm_part_detach(&port->part);
+    memcpy(trace + n, captured, sizeof(captured));
+    return n + 4U;
+}
 
 /* The uart client: the port attached, then the uart driver alone. */
 static uint32_t drive_uart(const WmObject* port, int32_t trace[16])
@@ -272,6 +425,59 @@ int main(void)
               "the same client through the .wasm port: the same results, the same bytes taken");
         stop(&p);
         check(g_live == before, "the uart's store, module and instance freed, every byte back");
+    }
+
+    {
+        static const HwDisplayInfo info = {4U, 2U, HW_DISPLAY_RECTANGLE, HW_DISPLAY_RGB565, 0U,
+                                           HW_DISPLAY_FORMAT_BIT(HW_DISPLAY_RGB565), 1U, 50U, 0U};
+        static const int32_t expected_display[] = {0, 0, 0, 0, 0, -WM_EINVAL, 0};
+        int32_t native_display[16], wasm_display[16];
+        uint8_t wasm_screen[24];
+        WmWasmObject display;
+        check(!hw_display_add("screen", 0U, &info), "a display");
+        native_count = drive_display(&g_display, native_display);
+        check(native_count == WM_COUNT(expected_display) &&
+                  !memcmp(native_display, expected_display, sizeof(expected_display)) && g_screen[2] == 1 &&
+                  g_screen[8] == 0xCD && g_screen[13] == 0xAB && g_screen[5] == 4 && g_screen[16] == 1 &&
+                  g_screen[20] == 100,
+              "the display client through the native port: rows for fill, its error its answer");
+        before = g_live;
+        check(start(&p, display_wasm, display_wasm_len) &&
+                  !wm_object_wasm(&display, &hw_display_port, p.instance, p.runtime) &&
+                  !display.calls[HW_DISPLAY_FILL],
+              "a .wasm module's exports with bytes made a display port, without fill");
+        wasm_count = drive_display(&display.object, wasm_display);
+        check(!wm_memory_read(wm_instance_memory(p.instance), 0U, wasm_screen, sizeof(wasm_screen)), "its frame read");
+        check(wasm_count == native_count && !memcmp(wasm_display, native_display, native_count * sizeof(int32_t)) &&
+                  !memcmp(wasm_screen, g_screen, sizeof(g_screen)),
+              "the same client through the .wasm port: the same results, the same frame");
+        stop(&p);
+        check(g_live == before, "the display's store, module and instance freed, every byte back");
+    }
+
+    {
+        static const int32_t expected_pulse[] = {0, 0, 0, 0, 25, 0, 0, 3, 0, 2, 0, 9000, 9001, 7002, 0};
+        int32_t native_pulse[24], wasm_pulse[24];
+        uint8_t wasm_pulses[256];
+        WmWasmObject pulse;
+        check(!hw_gpio_add_pin("tx", 7, HW_GPIO_CAN_INPUT | HW_GPIO_CAN_OUTPUT | HW_GPIO_CAN_PULSE, 0) &&
+                  !wm_part_attach(&g_native.part),
+              "a pin that pulses, on the native gpio port");
+        native_count = drive_pulse(&g_pulse, native_pulse);
+        check(native_count == WM_COUNT(expected_pulse) && !memcmp(native_pulse, expected_pulse, sizeof(expected_pulse)) &&
+                  g_pulses[252] == 3 * 4 + 4 + 2 + 16,
+              "the pulse client through the native port: items as bytes, the times, captures written back");
+        before = g_live;
+        check(start(&p, pulse_wasm, pulse_wasm_len) && !wm_object_wasm(&pulse, &hw_pulse_port, p.instance, p.runtime),
+              "a .wasm module's exports with bytes made a pulse port");
+        wasm_count = drive_pulse(&pulse.object, wasm_pulse);
+        check(!wm_memory_read(wm_instance_memory(p.instance), 0U, wasm_pulses, sizeof(wasm_pulses)), "its log read");
+        check(wasm_count == native_count && !memcmp(wasm_pulse, native_pulse, native_count * sizeof(int32_t)) &&
+                  !memcmp(wasm_pulses, g_pulses, sizeof(g_pulses)),
+              "the same client through the .wasm port: the same results, the same bytes sent");
+        stop(&p);
+        check(g_live == before, "the pulse port's store, module and instance freed, every byte back");
+        check(!wm_part_detach(&g_native.part), "the gpio port detached");
     }
 
     hw_single_shutdown();

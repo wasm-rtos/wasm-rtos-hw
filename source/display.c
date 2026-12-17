@@ -1,6 +1,6 @@
 /*
  * Displays: screens the platform registers by name, lent to one program at a
- * time. The library knows no panel; the platform's HwDisplayPort draws.
+ * time. The library knows no panel; the platform's port, an object of kind hw_display_port, draws.
  */
 
 #include "hw_internal.h"
@@ -26,16 +26,12 @@ typedef struct HwDisplayState
     uint32_t owner;
 } HwDisplayState;
 
-/* No port: every function NULL, as a port cleared to zeros was. */
-static const HwDisplayPort hw_display_no_port;
-
 static struct
 {
     HwDisplayState displays[HW_DISPLAY_MAX];
 } g_display;
-/* The port listed (it stays while attached), or the empty one: never NULL. A variable of its own, so the
- * state above stays zeros (.bss) and only this pointer has an initial value. */
-static const HwDisplayPort* g_display_port = &hw_display_no_port;
+/* The port listed (it stays while attached), or NULL. */
+static const WmObject* g_display_port;
 
 static HwDisplayState* hw_display_slot(uint32_t id)
 {
@@ -51,7 +47,7 @@ static int hw_display_usable(uint32_t id, HwDisplayState** out_display)
     {
         return -WM_EINVAL;
     }
-    if (g_display_port == &hw_display_no_port)
+    if (g_display_port == NULL)
     {
         return -WM_EUNSUPPORTED;
     }
@@ -85,19 +81,37 @@ static int hw_display_check_rect(const HwDisplayState* display, uint32_t x, uint
     return 0;
 }
 
-int hw_display_port_set(const HwDisplayPort* port)
+int hw_display_port_set(const WmObject* port)
 {
-    if (port == NULL)
-    {
-        g_display_port = &hw_display_no_port;
-        return 0;
-    }
-    if (port->write == NULL)
+    if (port != NULL && port->calls[HW_DISPLAY_WRITE] == NULL)
     {
         return -WM_EINVAL;
     }
     g_display_port = port;
     return 0;
+}
+
+/* The port's write of size bytes of pixels: 0 or a negative error. */
+static int hw_display_port_write(const HwDisplayState* display, uint32_t x, uint32_t y, uint32_t width,
+                                 uint32_t height, uint32_t format, const void* pixels, uint32_t size)
+{
+    uint32_t args[WM_POINTER_CELLS + 7u];
+    args[0] = display->display;
+    args[1] = x;
+    args[2] = y;
+    args[3] = width;
+    args[4] = height;
+    args[5] = format;
+    wm_args_set_pointer(args + 6, pixels);
+    args[WM_POINTER_CELLS + 6u] = size;
+    return (int)wm_object_call(g_display_port, HW_DISPLAY_WRITE, args);
+}
+
+/* The port sets the display's brightness, a method it has: 0 or a negative error. */
+static int hw_display_port_brightness(const HwDisplayState* display, uint32_t level)
+{
+    uint32_t args[2] = {display->display, level};
+    return (int)wm_object_call(g_display_port, HW_DISPLAY_SET_BRIGHTNESS, args);
 }
 
 static HwDisplayState* hw_display_find_name(const char* name, uint32_t length)
@@ -179,7 +193,7 @@ int hw_display_open(const char* name, uint32_t length, uint32_t* out_id)
 {
     HwDisplayState* display = NULL;
 
-    if (g_display_port == &hw_display_no_port)
+    if (g_display_port == NULL)
     {
         return -WM_EUNSUPPORTED;
     }
@@ -259,7 +273,7 @@ int hw_display_write(uint32_t id, uint32_t x, uint32_t y, uint32_t width, uint32
     {
         return 0;
     }
-    return g_display_port->write(g_display_port->context, display->display, x, y, width, height, format, pixels, size);
+    return hw_display_port_write(display, x, y, width, height, format, pixels, size);
 }
 
 /* Fill through write, a run of pixels at a time, for ports without fill. */
@@ -293,8 +307,8 @@ static int hw_display_fill_by_rows(const HwDisplayState* display, uint32_t x, ui
         while (done < width)
         {
             uint32_t count = width - done < run_pixels ? width - done : run_pixels;
-            int status = g_display_port->write(g_display_port->context, display->display, x + done, y + row, count,
-                                                   1U, format, run, (uint32_t)hw_display_rect_bytes(format, count, 1U));
+            int status = hw_display_port_write(display, x + done, y + row, count, 1U, format, run,
+                                               (uint32_t)hw_display_rect_bytes(format, count, 1U));
             if (status != 0)
             {
                 return status;
@@ -328,9 +342,10 @@ int hw_display_fill(uint32_t id, uint32_t x, uint32_t y, uint32_t width, uint32_
     {
         return 0;
     }
-    if (g_display_port->fill != NULL)
+    if (g_display_port->calls[HW_DISPLAY_FILL] != NULL)
     {
-        status = g_display_port->fill(g_display_port->context, display->display, x, y, width, height, format, color);
+        uint32_t args[7] = {display->display, x, y, width, height, format, color};
+        status = (int)wm_object_call(g_display_port, HW_DISPLAY_FILL, args);
         if (status != -WM_EUNSUPPORTED)
         {
             return status;
@@ -344,11 +359,14 @@ int hw_display_flush(uint32_t id)
     HwDisplayState* display = NULL;
     int status = hw_display_usable(id, &display);
 
-    if (status != 0 || g_display_port->flush == NULL)
+    if (status != 0 || g_display_port->calls[HW_DISPLAY_FLUSH] == NULL)
     {
         return status;
     }
-    return g_display_port->flush(g_display_port->context, display->display);
+    {
+        uint32_t args[1] = {display->display};
+        return (int)wm_object_call(g_display_port, HW_DISPLAY_FLUSH, args);
+    }
 }
 
 int hw_display_set_brightness(uint32_t id, uint32_t level)
@@ -360,7 +378,7 @@ int hw_display_set_brightness(uint32_t id, uint32_t level)
     {
         return status;
     }
-    if (!display->info.has_brightness || g_display_port->set_brightness == NULL)
+    if (!display->info.has_brightness || g_display_port->calls[HW_DISPLAY_SET_BRIGHTNESS] == NULL)
     {
         return -WM_EUNSUPPORTED;
     }
@@ -368,7 +386,7 @@ int hw_display_set_brightness(uint32_t id, uint32_t level)
     {
         return -WM_EINVAL;
     }
-    status = g_display_port->set_brightness(g_display_port->context, display->display, (uint8_t)level);
+    status = hw_display_port_brightness(display, level);
     if (status == 0)
     {
         display->info.brightness = (uint8_t)level;
@@ -379,7 +397,7 @@ int hw_display_set_brightness(uint32_t id, uint32_t level)
 void hw_display_shutdown(void)
 {
     memset(&g_display, 0, sizeof(g_display));
-    g_display_port = &hw_display_no_port;
+    g_display_port = NULL;
 }
 
 /* ---------------------------------------------------------------------------
@@ -440,7 +458,7 @@ static void hw_display_restore(HwSystemStream* stream)
         {
             return;
         }
-        display = (g_display_port != &hw_display_no_port) ? hw_display_find_name(name, length) : NULL;
+        display = g_display_port != NULL ? hw_display_find_name(name, length) : NULL;
         if (display == NULL)
         {
             hw_host_system_device(stream, &hw_display_driver, old_id, 0U, 0U);
@@ -451,11 +469,10 @@ static void hw_display_restore(HwSystemStream* stream)
             hw_host_system_fail(stream, -WM_EINVAL);
             return;
         }
-        if (display->info.has_brightness && g_display_port->set_brightness != NULL &&
+        if (display->info.has_brightness && g_display_port->calls[HW_DISPLAY_SET_BRIGHTNESS] != NULL &&
             brightness != display->info.brightness)
         {
-            if (g_display_port->set_brightness(g_display_port->context, display->display, (uint8_t)brightness) !=
-                0)
+            if (hw_display_port_brightness(display, brightness) != 0)
             {
                 hw_host_system_device(stream, &hw_display_driver, old_id, 0U, HW_REASON_DEVICE_NOT_SET_UP);
                 continue;
@@ -637,13 +654,13 @@ const HwDriver hw_display_driver =
 
 static int hw_display_port_attach(WmEngine* engine, const WmPart* part)
 {
-    return hw_part_result(engine, hw_display_port_set((const HwDisplayPort*)part));
+    return hw_part_result(engine, hw_display_port_set((const WmObject*)part));
 }
 
 /* Only the port this part set: one attached since stays. */
 static int hw_display_port_detach(WmEngine* engine, const WmPart* part)
 {
-    return g_display_port == (const HwDisplayPort*)part ? hw_part_result(engine, hw_display_port_set(NULL)) : 0;
+    return g_display_port == (const WmObject*)part ? hw_part_result(engine, hw_display_port_set(NULL)) : 0;
 }
 
 static int hw_display_part_attach(WmEngine* engine, const WmPart* part)
@@ -652,6 +669,11 @@ static int hw_display_part_attach(WmEngine* engine, const WmPart* part)
     return hw_part_result(engine, hw_display_add(p->name, p->display, p->info));
 }
 
+static const WmMethod hw_display_port_methods[] = {
+    {"write", "i(iiiiiib)"}, {"fill", "i(iiiiiii)"}, {"flush", "i(i)"}, {"set_brightness", "i(ii)"}};
+
 const WmPartKind hw_display_port = {.name = "display port", .attach = hw_display_port_attach,
-                                    .detach = hw_display_port_detach, .default_engine = 1};
+                                    .detach = hw_display_port_detach, .default_engine = 1,
+                                    .methods = hw_display_port_methods,
+                                    .method_count = WM_COUNT(hw_display_port_methods)};
 const WmPartKind hw_display = {.name = "display", .attach = hw_display_part_attach, .default_engine = 1};

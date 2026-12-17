@@ -171,17 +171,10 @@ typedef struct HwDisplayInfo
     uint8_t brightness;       /* the level at registration, 0-255 */
     uint8_t keeps_image;      /* keeps its picture while the board sleeps: a saved system may hold it */
 } HwDisplayInfo;
-typedef struct HwDisplayPort
-{
-    WmPart part;   /* hw_display_port */
-    void* context;
-    int      (*write)(void* context, uint32_t display, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
-                      uint32_t format, const void* pixels, uint32_t size);
-    int      (*fill)(void* context, uint32_t display, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
-                     uint32_t format, uint32_t color);
-    int      (*flush)(void* context, uint32_t display);
-    int      (*set_brightness)(void* context, uint32_t display, uint8_t level);
-} HwDisplayPort;
+/* The port: an object (wm.h) of kind hw_display_port. write(display, x, y, width, height, format, pixels)
+   i(iiiiiib); fill(display, x, y, width, height, format, color) i(iiiiiii), flush(display) i(i) and
+   set_brightness(display, level) i(ii) may be NULL. Each answers 0 or a negative error. */
+enum { HW_DISPLAY_WRITE, HW_DISPLAY_FILL, HW_DISPLAY_FLUSH, HW_DISPLAY_SET_BRIGHTNESS };
 typedef struct HwDisplay { WmPart part; const char* name; uint32_t display; const HwDisplayInfo* info; } HwDisplay;
 ```
 
@@ -343,19 +336,12 @@ enum { HW_PWM_START, HW_PWM_SET_DUTY, HW_PWM_SET_FREQUENCY, HW_PWM_STOP };
 #define HW_PULSE_TIME_MASK  0x7FFFFFFFU
 #define HW_PULSE_RECEIVE    0x01U  /* an input that captures; otherwise an output */
 #define HW_PULSE_IDLE_HIGH  0x02U  /* outputs: the level between trains */
-typedef struct HwPulsePort
-{
-    WmPart part;   /* hw_pulse_port */
-    void* context;
-    int      (*configure)(void* context, uint32_t pin, uint32_t flags);
-    int      (*send)(void* context, uint32_t pin, const uint32_t* items, uint32_t count, uint32_t carrier_hz);
-    int      (*send_bits)(void* context, uint32_t pin, const uint8_t* data, uint32_t length, const uint32_t timing[4]);
-    int      (*receive)(void* context, uint32_t pin, uint32_t* items, uint32_t max, uint32_t idle_ns,
-                        uint32_t timeout_ms, uint32_t* out_count);   /* may be NULL */
-    void (*finish)(void* context, uint32_t pin);
-    void (*release)(void* context, uint32_t pin);
-    uint32_t resolution_ns;
-} HwPulsePort;
+/* The port: an object (wm.h) of kind hw_pulse_port. configure(pin, flags) i(ii); send(pin, items, carrier_hz)
+   i(ibi), items as bytes; send_bits(pin, data, zero_high_ns, zero_low_ns, one_high_ns, one_low_ns) i(ibiiii) and
+   receive(pin, items, idle_ns, timeout_ms) i(iBii), answering how many items, may be NULL; finish(pin) v(i);
+   release(pin) v(i); resolution() i() the nanoseconds of a tick. Each answers a negative error instead. */
+enum { HW_PULSE_PORT_CONFIGURE, HW_PULSE_PORT_SEND, HW_PULSE_PORT_SEND_BITS, HW_PULSE_PORT_RECEIVE,
+       HW_PULSE_PORT_FINISH, HW_PULSE_PORT_RELEASE, HW_PULSE_PORT_RESOLUTION };
 void     hw_pulse_complete(uint32_t pin, int      status, uint32_t count);   /* a PENDING train ended */
 ```
 
@@ -762,7 +748,7 @@ int32_t wr_dac_get(int32_t output, uint32_t property);
 | Interface | Parts | Limits (default) |
 |---|---|---|
 | `gpio` | the gpio port (`WmObject`), `HwPin` | `HW_GPIO_MAX_PINS` / `HW_GPIO_MAX_NAMES` (32 / 64): pins and pin names |
-| `display` | `HwDisplayPort`, `HwDisplay` | `HW_DISPLAY_MAX` (2) |
+| `display` | `hw_display_port` (an object), `HwDisplay` | `HW_DISPLAY_MAX` (2) |
 | `input` | `HwInput` | `HW_INPUT_MAX` / `HW_INPUT_QUEUE` / `HW_INPUT_MAX_HELD` (8 / 32 / 4): devices, events queued per device (16 bytes each), keys tracked for long press and repeat |
 | `i2c` | `HwI2cPort`, `HwI2cBus` | `HW_I2C_MAX_BUSES` / `HW_I2C_MAX_DEVICES` (2 / 16): buses, and addresses programs hold open at once |
 | `spi` | `HwSpiPort`, `HwSpiBus` | `HW_SPI_MAX_BUSES` / `HW_SPI_MAX_DEVICES` (2 / 8) |
@@ -771,7 +757,7 @@ int32_t wr_dac_get(int32_t output, uint32_t property);
 | `adc` | the ADC port (`WmObject`), `HwAdcChannel` | `HW_ADC_MAX` (8) |
 | `dac` | the DAC port (`WmObject`), `HwDacChannel` | `HW_DAC_MAX` (4) |
 | `pwm` | the PWM port (`WmObject`) | `HW_PWM_MAX` (8): outputs at once, on GPIO pins with `HW_GPIO_CAN_PWM` |
-| `pulse` | `HwPulsePort` | `HW_PULSE_MAX` (4): channels at once, on GPIO pins with `HW_GPIO_CAN_PULSE` |
+| `pulse` | `hw_pulse_port` (an object) | `HW_PULSE_MAX` (4): channels at once, on GPIO pins with `HW_GPIO_CAN_PULSE` |
 | `uart` | `hw_uart_port` (an object), `HwUart` | `HW_UART_MAX` / `HW_UART_RX_BUFFER` (4 / 256): ports, and received bytes kept per port |
 | `counter` | the counter port (`WmObject`), `HwCounter` | `HW_COUNTER_MAX` / `HW_COUNTER_POLL_MS` (4 / 10): counters, and how often the library reads watched counters whose hardware cannot watch |
 
