@@ -626,16 +626,15 @@ extern const WmPartKind hw_pwm_port;
 #define HW_UART_DATA_7      0x08U
 #define HW_UART_FLOW_RTS_CTS 0x10U
 
-typedef struct HwUartPort
-{
-    WmPart part;   /* hw_uart_port */
-    void* context;
-    int (*configure)(void* context, uint32_t uart, uint32_t baud, uint32_t format, uint32_t* out_baud);
-    /* Takes up to size bytes into the port's own buffer; how many in *out_written. */
-    int (*write)(void* context, uint32_t uart, const uint8_t* data, uint32_t size, uint32_t* out_written);
-    /* The port stops receiving: the program closed the port. May be NULL. */
-    void (*close)(void* context, uint32_t uart);
-} HwUartPort;
+/*
+ * The board's serial port: an object (wm.h, WmObject) of kind
+ * hw_uart_port, native or a .wasm module's exports. Its methods, by these
+ * indexes, each answering a negative error or:
+ *   configure(uart, baud, format)  i(iii)  the baud it set, 0 for as asked
+ *   write(uart, data)              i(ib)   how many of data's bytes its own buffer took
+ *   close(uart)                    v(i)    it stops receiving: the program closed it; may be NULL
+ */
+enum { HW_UART_CONFIGURE, HW_UART_WRITE, HW_UART_CLOSE };
 typedef struct HwUart
 {
     WmPart part;   /* hw_uart */

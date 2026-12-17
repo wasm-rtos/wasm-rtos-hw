@@ -4,7 +4,9 @@
  * part and driven by the same client, the gpio driver (hw_gpio_open, _set, _get), which must see the
  * same results. A module without read is refused when attached, one with an export of another type
  * when made, and every byte of the store, module and instance made for it comes back (the default
- * engine's memory, counted).
+ * engine's memory, counted). The same for a uart port, whose write takes bytes (vm decision 69): the
+ * uart driver (hw_uart_open, _write, _close) sees the same results, and the bytes each port took are
+ * the same.
  *
  * Built with the devices (source/), single/hw_host_single.c and the interpreter's source/wm_*.c,
  * -I include and the interpreter's include/, -DHW_HAS_SYSTEM=0 (build.sh remakes ports.wasm.h).
@@ -84,6 +86,60 @@ static int64_t native_read(const WmObject* self, uint32_t method, const uint32_t
 
 static const WmMethodCall g_native_calls[] = {native_configure, native_write, native_read};
 static const WmObject g_native = {&hw_gpio_port, g_native_calls};
+
+/* The native uart port: a send buffer of 8 bytes, as uart.wat's; baud as a 1 MHz clock divides. */
+static uint8_t g_sent[8];
+static uint32_t g_used;
+
+static int64_t uart_configure(const WmObject* self, uint32_t method, const uint32_t* args)
+{
+    (void)self, (void)method;
+    return args[1] > 1000000U ? -WM_EINVAL : (int64_t)(1000000U / (1000000U / args[1]));
+}
+
+static int64_t uart_write(const WmObject* self, uint32_t method, const uint32_t* args)
+{
+    uint32_t size = args[1 + WM_POINTER_CELLS], count = sizeof(g_sent) - g_used;
+    (void)self, (void)method;
+    count = size < count ? size : count;
+    memcpy(g_sent + g_used, wm_args_pointer(args + 1), count);
+    g_used += count;
+    return count;
+}
+
+static int64_t uart_close(const WmObject* self, uint32_t method, const uint32_t* args)
+{
+    (void)self, (void)method, (void)args;
+    g_used = 0U;
+    return 0;
+}
+
+static const WmMethodCall g_uart_calls[] = {uart_configure, uart_write, uart_close};
+static const WmObject g_uart = {&hw_uart_port, g_uart_calls};
+
+/* The uart client: the port attached, then the uart driver alone. */
+static uint32_t drive_uart(const WmObject* port, int32_t trace[16])
+{
+    static const uint8_t hello[] = "hello, port";
+    uint32_t id = 0U, value = 0U, written = 0U, n = 0U;
+    if (wm_part_attach(&port->part) != 0)
+        return 0U;
+    /* A port has an owner: the one task of this host. */
+    hw_single_enter(1U, NULL, NULL);
+    trace[n++] = hw_uart_open("uart1", 5, 300000U, 0U, &id);
+    trace[n++] = hw_uart_get(id, HW_UART_PROP_BAUD, &value);
+    trace[n++] = (int32_t)value;
+    trace[n++] = hw_uart_write(id, hello, 5U, &written);
+    trace[n++] = (int32_t)written;
+    /* Room for 3 more. */
+    trace[n++] = hw_uart_write(id, hello + 5, 6U, &written);
+    trace[n++] = (int32_t)written;
+    hw_uart_close(id);
+    trace[n++] = hw_uart_open("uart1", 5, 2000000U, 0U, &id);
+    hw_single_leave(1U);
+    trace[n++] = wm_part_detach(&port->part);
+    return n;
+}
 
 /*
  * The client: the port attached as a part, then the gpio driver alone. Writes what it saw into trace
@@ -194,6 +250,29 @@ int main(void)
           "an export of another type: refused, nothing bound");
     stop(&bad);
     check(g_live == before, "freed again, every byte back");
+
+    {
+        static const int32_t expected_uart[] = {0, 0, 333333, 0, 5, 0, 3, -WM_EINVAL, 0};
+        int32_t native_uart[16], wasm_uart[16];
+        uint8_t native_sent[8], wasm_sent[8];
+        WmWasmObject uart;
+        check(!hw_uart_add("uart1", 1U, 2000000U), "a serial port");
+        native_count = drive_uart(&g_uart, native_uart);
+        memcpy(native_sent, g_sent, 8U);
+        check(native_count == WM_COUNT(expected_uart) && !memcmp(native_uart, expected_uart, sizeof(expected_uart)) &&
+                  !memcmp(native_sent, "hello, p", 8U),
+              "the uart client through the native port: the baud it set, what its buffer took");
+        before = g_live;
+        check(start(&p, uart_wasm, uart_wasm_len) && !wm_object_wasm(&uart, &hw_uart_port, p.instance, p.runtime),
+              "a .wasm module's exports with bytes made a uart port");
+        wasm_count = drive_uart(&uart.object, wasm_uart);
+        check(!wm_memory_read(wm_instance_memory(p.instance), 0U, wasm_sent, 8U), "its send buffer read");
+        check(wasm_count == native_count && !memcmp(wasm_uart, native_uart, native_count * sizeof(int32_t)) &&
+                  !memcmp(wasm_sent, native_sent, 8U),
+              "the same client through the .wasm port: the same results, the same bytes taken");
+        stop(&p);
+        check(g_live == before, "the uart's store, module and instance freed, every byte back");
+    }
 
     hw_single_shutdown();
     printf("%s\n", g_failures ? "FAILED" : "all passed");

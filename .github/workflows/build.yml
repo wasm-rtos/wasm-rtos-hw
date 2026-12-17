@@ -65,8 +65,8 @@ jobs:
             "$RUNNER_TEMP/imports"
           done
 
-      # One kind, two implementations: the gpio port native and of a .wasm module's exports (vm decision 68).
-      - name: A gpio port of a .wasm module
+      # One kind, two implementations: the gpio and uart ports native and of a .wasm module's exports (vm decisions 68, 69).
+      - name: Ports of a .wasm module
         run: |
           cd test/port_wasm
           for mode in "" "-DWM_STORE_BYTES=1"; do
