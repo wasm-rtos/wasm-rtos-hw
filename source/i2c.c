@@ -22,28 +22,19 @@ typedef struct HwI2cBusState
     HwI2cOp ops[HW_BUS_MAX_OPS];
 } HwI2cBusState;
 
-/* No port: every function NULL, as a port cleared to zeros was. */
-static const HwI2cPort hw_i2c_no_port;
-
 static struct
 {
     HwBus* buses[HW_I2C_MAX_BUSES];
     HwI2cDevice devices[HW_I2C_MAX_DEVICES];
 } g_i2c;
-/* The port listed (it stays while attached), or the empty one: never NULL. A variable of its own, so the
- * state above stays zeros (.bss) and only this pointer has an initial value. */
-static const HwI2cPort* g_i2c_port = &hw_i2c_no_port;
+/* The port listed (it stays while attached); NULL for none. */
+static const WmObject* g_i2c_port;
 
 extern const HwBusKind hw_i2c_kind;
 
-int hw_i2c_port_set(const HwI2cPort* port)
+int hw_i2c_port_set(const WmObject* port)
 {
-    if (port == NULL)
-    {
-        g_i2c_port = &hw_i2c_no_port;
-        return 0;
-    }
-    if (port->transaction == NULL)
+    if (port != NULL && port->calls[0] == NULL)
     {
         return -WM_EINVAL;
     }
@@ -96,7 +87,7 @@ int hw_i2c_open(const char* bus_name, uint32_t length, uint32_t address, uint32_
     int status = 0;
     uint32_t index = 0U;
 
-    if (!(g_i2c_port != &hw_i2c_no_port))
+    if (g_i2c_port == NULL)
     {
         return -WM_EUNSUPPORTED;
     }
@@ -151,7 +142,7 @@ int hw_i2c_transaction(uint32_t id, const HwI2cOp* ops, uint32_t count)
     {
         return -WM_EINVAL;
     }
-    if (!(g_i2c_port != &hw_i2c_no_port))
+    if (g_i2c_port == NULL)
     {
         return -WM_EUNSUPPORTED;
     }
@@ -169,22 +160,23 @@ void hw_i2c_shutdown(void)
 {
     hw_bus_shutdown(&hw_i2c_kind);
     memset(&g_i2c, 0, sizeof(g_i2c));
-    g_i2c_port = &hw_i2c_no_port;
+    g_i2c_port = NULL;
 }
 
 /* ---- What bus.c asks of the kind ------------------------------------------- */
 
 static int hw_i2c_run(HwBus* bus)
 {
-    return g_i2c_port->transaction(g_i2c_port->context, bus->bus, bus->device, bus->transfer_hz, ((HwI2cBusState*)bus)->ops,
-                                  bus->count);
+    uint32_t args[5U + WM_POINTER_CELLS] = {bus->bus, bus->device, bus->transfer_hz, bus->count};
+    return hw_bus_call_port(bus, g_i2c_port, args, 4U);
 }
 
 static void hw_i2c_finish(HwBus* bus)
 {
-    if (g_i2c_port->finish != NULL)
+    uint32_t args[1] = {bus->bus};
+    if (g_i2c_port->calls[HW_I2C_PORT_FINISH] != NULL)
     {
-        g_i2c_port->finish(g_i2c_port->context, bus->bus);
+        (void)wm_object_call(g_i2c_port, HW_I2C_PORT_FINISH, args);
     }
 }
 
@@ -219,7 +211,7 @@ static uint8_t hw_i2c_restore_device(HwSystemStream* stream, HwBusDevice* device
 {
     (void)gone;
     ((HwI2cDevice*)device)->address = hw_host_system_get_max(stream, 0x7FU);
-    return bus != NULL && (g_i2c_port != &hw_i2c_no_port);
+    return bus != NULL && g_i2c_port != NULL;
 }
 #endif
 
@@ -332,13 +324,13 @@ const HwDriver hw_i2c_driver =
 
 static int hw_i2c_port_attach(WmEngine* engine, const WmPart* part)
 {
-    return hw_part_result(engine, hw_i2c_port_set((const HwI2cPort*)part));
+    return hw_part_result(engine, hw_i2c_port_set((const WmObject*)part));
 }
 
 /* Only the port this part set: one attached since stays. */
 static int hw_i2c_port_detach(WmEngine* engine, const WmPart* part)
 {
-    return g_i2c_port == (const HwI2cPort*)part ? hw_part_result(engine, hw_i2c_port_set(NULL)) : 0;
+    return g_i2c_port == (const WmObject*)part ? hw_part_result(engine, hw_i2c_port_set(NULL)) : 0;
 }
 
 static int hw_i2c_bus_part_attach(WmEngine* engine, const WmPart* part)
@@ -347,6 +339,8 @@ static int hw_i2c_bus_part_attach(WmEngine* engine, const WmPart* part)
     return hw_part_result(engine, hw_i2c_add_bus(p->name, p->bus, p->frequency_hz));
 }
 
+static const WmMethod hw_i2c_port_methods[] = {{"transaction", "i(iiiiB)"}, {"finish", "v(i)"}};
 const WmPartKind hw_i2c_port = {.name = "i2c port", .attach = hw_i2c_port_attach, .detach = hw_i2c_port_detach,
-                                .default_engine = 1};
+                                .default_engine = 1, .methods = hw_i2c_port_methods,
+                                .method_count = WM_COUNT(hw_i2c_port_methods)};
 const WmPartKind hw_i2c_bus = {.name = "i2c bus", .attach = hw_i2c_bus_part_attach, .default_engine = 1};

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **The bus ports are objects, one call a transaction**: `hw_i2c_port`
+  and `hw_spi_port` name `transaction` `i(iiiiB)` (bus, the address or the
+  mode, the frequency, the count, the ops array) and `finish` `v(i)`;
+  `hw_onewire_port` names `transaction` `i(iiB)`, `triplet` `i(ii)` (it
+  answers the three bits) and `finish` (`HW_SPI_PORT_TRANSACTION`…). A
+  native port gets the library's ops array, as before. A .wasm module's
+  port is listed through `HwBusWasmPort` (kind `hw_bus_wasm_port`) and
+  gets the transaction laid out in one buffer: the ops as programs write
+  them, each address an offset in the buffer, then the bytes; what it
+  reads is copied back. Not listed, that code is not linked.
+  `HwI2cPort`, `HwSpiPort` and `HwOneWirePort` are gone. Why: decision 1.
+  `test/port_wasm` drives the spi driver through a native and a .wasm
+  port.
+
 - **The display and pulse ports are objects** (wasm-rtos-vm decisions 68
   and 69): `hw_display_port` names `write` `i(iiiiiib)` (the pixels as a
   buffer), `fill` `i(iiiiiii)`, `flush` `i(i)` and `set_brightness`

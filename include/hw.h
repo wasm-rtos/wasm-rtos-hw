@@ -265,22 +265,33 @@ uint32_t hw_input_get_owner(uint32_t device);
 
 /*
  * Buses. The platform registers each bus under the device profile's name
- * ("i2c0", "spi0", "ow0") and moves the bytes through a port; the library lends
- * devices on a bus to programs and checks every transaction, so a port only
- * ever sees whole, valid transactions. Data pointers point into the
- * program's memory and are valid during the call.
+ * ("i2c0", "spi0", "ow0") and moves the bytes through a port: an object
+ * (wm.h, WmObject) of the bus's kind, whose transaction method gets a whole
+ * transaction in one call (an array of ops). The library lends devices on a
+ * bus to programs and checks every transaction, so a port only ever sees
+ * whole, valid transactions. A native port gets the library's array: its
+ * data pointers point into the program's memory and are valid during the
+ * call.
+ *
+ * A .wasm module's port (wm_object_wasm) is listed through a part of kind
+ * hw_bus_wasm_port. Pointers mean nothing in its memory, so it gets the
+ * transaction laid out in one buffer: the ops as records, as programs write
+ * them (12 or 16 bytes each, see the buses below, little-endian), each
+ * address an offset from the buffer's start, then the bytes they point at.
+ * What it reads it writes into the buffer where its op points; the library
+ * copies that back. It never works in the background.
  *
  * A transaction runs to the end before the next one starts: one program's
  * bytes never mix with another's.
  *
- * A port may work in the background (DMA): transaction starts the transfer
- * and returns -WM_EINPROGRESS, and the port reports the end with
+ * A native port may work in the background (DMA): transaction starts the
+ * transfer and answers -WM_EINPROGRESS, and the port reports the end with
  * hw_bus_complete. Only the calling program waits meanwhile; the others
- * run. Until then the ops array and every buffer stay valid and untouched by
- * the library: the program is not swapped out, and before it is paused,
+ * run. Until then the ops array and every buffer stay valid and untouched
+ * by the library: the program is not swapped out, and before it is paused,
  * cancelled or ended the library calls finish, which returns only once the
- * transfer is over and reported. A port that never returns
- * -WM_EINPROGRESS may leave finish NULL.
+ * transfer is over and reported. A port that never answers -WM_EINPROGRESS
+ * may lack finish (NULL).
  */
 #ifndef HW_BUS_MAX_OPS
 #define HW_BUS_MAX_OPS 16U
@@ -341,14 +352,15 @@ typedef struct HwOneWireOp
 #define HW_I2C_MAX_DEVICES 16U
 #endif
 
-typedef struct HwI2cPort
-{
-    WmPart part;   /* hw_i2c_port */
-    void* context;
-    int (*transaction)(void* context, uint32_t bus, uint32_t address, uint32_t frequency_hz,
-                            const HwI2cOp* ops, uint32_t count);
-    void (*finish)(void* context, uint32_t bus);
-} HwI2cPort;
+/*
+ * The board's I2C port: an object of kind hw_i2c_port. Its methods, by these
+ * indexes:
+ *   transaction(bus, address, frequency_hz, count, ops)  i(iiiiB)  ops: count
+ *        HwI2cOp (a .wasm port: records of 12 bytes, u32 kind, data, length);
+ *        0 or a negative error
+ *   finish(bus)                                         v(i)      may be NULL
+ */
+enum { HW_I2C_PORT_TRANSACTION, HW_I2C_PORT_FINISH };
 typedef struct HwI2cBus
 {
     WmPart part;   /* hw_i2c_bus */
@@ -379,14 +391,15 @@ uint32_t hw_i2c_get_owner(uint32_t bus, uint32_t address);
 #define HW_SPI_MAX_DEVICES 8U
 #endif
 
-typedef struct HwSpiPort
-{
-    WmPart part;   /* hw_spi_port */
-    void* context;
-    int (*transaction)(void* context, uint32_t bus, uint32_t mode, uint32_t frequency_hz,
-                            const HwSpiOp* ops, uint32_t count);
-    void (*finish)(void* context, uint32_t bus);
-} HwSpiPort;
+/*
+ * The board's SPI port: an object of kind hw_spi_port. Its methods, by these
+ * indexes:
+ *   transaction(bus, mode, frequency_hz, count, ops)  i(iiiiB)  ops: count
+ *        HwSpiOp (a .wasm port: records of 16 bytes, u32 kind, write, read,
+ *        length); 0 or a negative error
+ *   finish(bus)                                      v(i)      may be NULL
+ */
+enum { HW_SPI_PORT_TRANSACTION, HW_SPI_PORT_FINISH };
 typedef struct HwSpiBus
 {
     WmPart part;   /* hw_spi_bus */
@@ -418,7 +431,7 @@ uint32_t hw_spi_get_owner(uint32_t bus, uint32_t cs_pin);
  * ROM with the code) itself before the program's ops. triplet, when the
  * port has it, runs one step of a ROM search: it reads a bit and its
  * complement, writes the bit chosen (that bit when they differ, direction
- * when both are 0) and returns bit 0 = the bit, bit 1 = the complement,
+ * when both are 0) and answers bit 0 = the bit, bit 1 = the complement,
  * bit 2 = the direction written. Without it the library searches with bit
  * ops. A search runs at once: a port returning -WM_EINPROGRESS is
  * finished on the spot.
@@ -434,14 +447,17 @@ uint32_t hw_spi_get_owner(uint32_t bus, uint32_t cs_pin);
 /* hw_onewire_get_owner: the program that holds the whole bus. */
 #define HW_ONEWIRE_WHOLE_BUS 0U
 
-typedef struct HwOneWirePort
-{
-    WmPart part;   /* hw_onewire_port */
-    void* context;
-    int (*transaction)(void* context, uint32_t bus, const HwOneWireOp* ops, uint32_t count);
-    int (*triplet)(void* context, uint32_t bus, uint8_t direction, uint8_t* out_bits);
-    void (*finish)(void* context, uint32_t bus);
-} HwOneWirePort;
+/*
+ * The board's 1-Wire port: an object of kind hw_onewire_port. Its methods, by
+ * these indexes:
+ *   transaction(bus, count, ops)  i(iiB)  ops: count HwOneWireOp (a .wasm
+ *                                         port: records of 12 bytes, u32 kind,
+ *                                         data, length); 0 or a negative error
+ *   triplet(bus, direction)       i(ii)   its 3 bits (above), or a negative
+ *                                         error; may be NULL
+ *   finish(bus)                   v(i)    may be NULL
+ */
+enum { HW_ONEWIRE_PORT_TRANSACTION, HW_ONEWIRE_PORT_TRIPLET, HW_ONEWIRE_PORT_FINISH };
 /* A 1-Wire bus on a pin, named after it: "gpio4". */
 typedef struct HwOneWireBus
 {
@@ -489,6 +505,14 @@ typedef struct HwBusTracer
     void* context;
 } HwBusTracer;
 extern const WmPartKind hw_bus_tracer;
+
+/* A .wasm module's port of any bus (see Buses above), listed as this part: attached, it is its bus's port. */
+typedef struct HwBusWasmPort
+{
+    WmPart part;          /* hw_bus_wasm_port */
+    const WmObject* port; /* of kind hw_i2c_port, hw_spi_port or hw_onewire_port */
+} HwBusWasmPort;
+extern const WmPartKind hw_bus_wasm_port;
 
 /*
  * The end of a transfer a port started with -WM_EINPROGRESS, with its

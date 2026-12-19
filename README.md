@@ -79,7 +79,8 @@ whose first field is its kind, and the list is pointers to them:
 static const WmMethodCall pins[] = { pin_configure, pin_write, pin_read };
 static const WmObject gpio = { &hw_gpio_port, pins };
 static const HwPin led = { &hw_pin, "led", 2, HW_GPIO_CAN_OUTPUT, HW_GPIO_ACTIVE_LOW };
-static const HwSpiPort spi = { &hw_spi_port, NULL, spi_transaction, NULL };
+static const WmMethodCall spi_calls[] = { spi_transaction, NULL };   /* finish: none */
+static const WmObject spi = { &hw_spi_port, spi_calls };
 static const HwSpiBus spi0 = { &hw_spi_bus, "spi0", 0, 20000000 };
 
 static const WmPart* const board[] = { &gpio.part, &led.part, &spi.part, &spi0.part };
@@ -214,9 +215,13 @@ int      hw_input_text(uint32_t device, uint32_t code_point);
 
 ### I2C, SPI and 1-Wire
 
-A transaction is a list of ops; a port that moves the bytes in the
-background (DMA) returns `-WM_EINPROGRESS` and calls `hw_bus_complete`
-when done, and the other programs run meanwhile.
+A transaction is a list of ops, given to the port in one call: its
+`transaction` method gets the bus, what the bus needs, the count and the
+ops array. A native port that moves the bytes in the background (DMA)
+answers `-WM_EINPROGRESS` and calls `hw_bus_complete` when done, and the
+other programs run meanwhile. A .wasm module's port is listed as
+`HwBusWasmPort` and gets the ops laid out in one buffer: records as
+programs write them, addresses as offsets in the buffer, then the bytes.
 
 ```c
 #define HW_BUS_NAME_MAX 32U
@@ -224,6 +229,8 @@ when done, and the other programs run meanwhile.
 #define HW_BUS_SPI 2U
 #define HW_BUS_ONEWIRE 3U
 void hw_bus_complete(uint32_t kind, uint32_t bus, int      status);   /* a PENDING transfer ended */
+/* A .wasm module's port of any bus, listed through this part: its transactions laid out in one buffer. */
+typedef struct HwBusWasmPort { WmPart part; const WmObject* port; } HwBusWasmPort;
 
 #define HW_I2C_WRITE 1U
 #define HW_I2C_READ  2U
@@ -233,14 +240,9 @@ typedef struct HwI2cOp
     uint8_t* data;     /* written from, or read into */
     uint32_t length;
 } HwI2cOp;
-typedef struct HwI2cPort
-{
-    WmPart part;   /* hw_i2c_port */
-    void* context;
-    int      (*transaction)(void* context, uint32_t bus, uint32_t address, uint32_t frequency_hz,
-                            const HwI2cOp* ops, uint32_t count);   /* -WM_ENACK: no device at address */
-    void (*finish)(void* context, uint32_t bus);                    /* may be NULL */
-} HwI2cPort;
+/* The port: an object (wm.h) of kind hw_i2c_port. transaction(bus, address, frequency_hz, count, ops)
+   i(iiiiB), -WM_ENACK: no device at address; finish(bus) v(i) may be NULL. */
+enum { HW_I2C_PORT_TRANSACTION, HW_I2C_PORT_FINISH };
 typedef struct HwI2cBus { WmPart part; const char* name; uint32_t bus; uint32_t frequency_hz; } HwI2cBus;
 
 #define HW_SPI_WRITE    1U
@@ -257,14 +259,9 @@ typedef struct HwSpiOp
 #define HW_SPI_CPHA      0x01U
 #define HW_SPI_CPOL      0x02U
 #define HW_SPI_LSB_FIRST 0x04U
-typedef struct HwSpiPort
-{
-    WmPart part;   /* hw_spi_port */
-    void* context;
-    int      (*transaction)(void* context, uint32_t bus, uint32_t mode, uint32_t frequency_hz,
-                            const HwSpiOp* ops, uint32_t count);   /* chip select is a pin the library drives */
-    void (*finish)(void* context, uint32_t bus);
-} HwSpiPort;
+/* The port: an object (wm.h) of kind hw_spi_port. transaction(bus, mode, frequency_hz, count, ops) i(iiiiB),
+   chip select a pin the library drives; finish(bus) v(i) may be NULL. */
+enum { HW_SPI_PORT_TRANSACTION, HW_SPI_PORT_FINISH };
 typedef struct HwSpiBus { WmPart part; const char* name; uint32_t bus; uint32_t max_hz; } HwSpiBus;
 
 #define HW_ONEWIRE_WRITE      1U
@@ -281,15 +278,10 @@ typedef struct HwOneWireOp
     uint8_t* data;     /* written from, or read into; bits least significant first */
     uint32_t length;   /* bytes, bits for the _BITS kinds, milliseconds for POWER */
 } HwOneWireOp;
-typedef struct HwOneWirePort
-{
-    WmPart part;   /* hw_onewire_port */
-    void* context;
-    int      (*transaction)(void* context, uint32_t bus, const HwOneWireOp* ops, uint32_t count);
-    /* optional, one step of a ROM search: bit 0 the bit, bit 1 its complement, bit 2 the direction written */
-    int      (*triplet)(void* context, uint32_t bus, uint8_t direction, uint8_t* out_bits);
-    void (*finish)(void* context, uint32_t bus);
-} HwOneWirePort;
+/* The port: an object (wm.h) of kind hw_onewire_port. transaction(bus, count, ops) i(iiB); triplet(bus,
+   direction) i(ii), may be NULL: one step of a ROM search, bit 0 the bit, bit 1 its complement, bit 2 the
+   direction written; finish(bus) v(i) may be NULL. */
+enum { HW_ONEWIRE_PORT_TRANSACTION, HW_ONEWIRE_PORT_TRIPLET, HW_ONEWIRE_PORT_FINISH };
 /* on a pin, named after it: "gpio4" */
 typedef struct HwOneWireBus { WmPart part; const char* name; uint32_t bus; } HwOneWireBus;
 ```
@@ -750,9 +742,9 @@ int32_t wr_dac_get(int32_t output, uint32_t property);
 | `gpio` | the gpio port (`WmObject`), `HwPin` | `HW_GPIO_MAX_PINS` / `HW_GPIO_MAX_NAMES` (32 / 64): pins and pin names |
 | `display` | `hw_display_port` (an object), `HwDisplay` | `HW_DISPLAY_MAX` (2) |
 | `input` | `HwInput` | `HW_INPUT_MAX` / `HW_INPUT_QUEUE` / `HW_INPUT_MAX_HELD` (8 / 32 / 4): devices, events queued per device (16 bytes each), keys tracked for long press and repeat |
-| `i2c` | `HwI2cPort`, `HwI2cBus` | `HW_I2C_MAX_BUSES` / `HW_I2C_MAX_DEVICES` (2 / 16): buses, and addresses programs hold open at once |
-| `spi` | `HwSpiPort`, `HwSpiBus` | `HW_SPI_MAX_BUSES` / `HW_SPI_MAX_DEVICES` (2 / 8) |
-| `onewire` | `HwOneWirePort`, `HwOneWireBus` | `HW_ONEWIRE_MAX_BUSES` / `HW_ONEWIRE_MAX_DEVICES` (2 / 8) |
+| `i2c` | `hw_i2c_port`, `HwI2cBus` | `HW_I2C_MAX_BUSES` / `HW_I2C_MAX_DEVICES` (2 / 16): buses, and addresses programs hold open at once |
+| `spi` | `hw_spi_port`, `HwSpiBus` | `HW_SPI_MAX_BUSES` / `HW_SPI_MAX_DEVICES` (2 / 8) |
+| `onewire` | `hw_onewire_port`, `HwOneWireBus` | `HW_ONEWIRE_MAX_BUSES` / `HW_ONEWIRE_MAX_DEVICES` (2 / 8) |
 | | | `HW_BUS_MAX_OPS` (16): ops in one bus transaction |
 | `adc` | the ADC port (`WmObject`), `HwAdcChannel` | `HW_ADC_MAX` (8) |
 | `dac` | the DAC port (`WmObject`), `HwDacChannel` | `HW_DAC_MAX` (4) |
