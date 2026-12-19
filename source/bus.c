@@ -4,7 +4,8 @@
  * shutdown, so a firmware carries only the kinds its platform adds. Here:
  * buses by name, a transaction started and, when the port runs it in the
  * background, finished and handed to its program; the program's buffers of
- * a transaction; the trace of every one; the buses in a saved system.
+ * a transaction; the trace of every one; a .wasm module's port, its
+ * transaction laid out in one buffer; the buses in a saved system.
  */
 
 #include "hw_internal.h"
@@ -18,6 +19,9 @@ static struct
     const HwBusKind* kinds[HW_BUS_ONEWIRE + 1U];
     HwBusTraceFunction trace;
     void* trace_context;
+    /* The .wasm ports listed (hw_bus_wasm_port), and how their transactions are laid out: NULL while none is. */
+    const WmObject* wasm_ports[HW_BUS_ONEWIRE];
+    int (*lay_out)(const HwBus* bus, const WmObject* port, uint32_t* args, uint32_t ops_at);
 } g_bus_registry;
 
 int hw_bus_add(const HwBusKind* kind, const char* name, uint32_t bus, uint32_t frequency_hz)
@@ -138,6 +142,202 @@ static int hw_bus_tracer_detach(WmEngine* engine, const WmPart* part)
 
 const WmPartKind hw_bus_tracer = {.name = "bus tracer", .attach = hw_bus_tracer_attach, .detach = hw_bus_tracer_detach,
                                   .default_engine = 1};
+
+int hw_bus_call_port(const HwBus* bus, const WmObject* port, uint32_t* args, uint32_t ops_at)
+{
+    uint32_t index = 0U;
+
+    for (index = 0U; g_bus_registry.lay_out != NULL && index < HW_BUS_ONEWIRE; ++index)
+    {
+        if (g_bus_registry.wasm_ports[index] == port)
+        {
+            return g_bus_registry.lay_out(bus, port, args, ops_at);
+        }
+    }
+    wm_args_set_pointer(args + ops_at, bus->ops);
+    args[ops_at + WM_POINTER_CELLS] = bus->count * bus->kind->op_size;
+    return (int)wm_object_call(port, 0U, args);
+}
+
+/* Bytes an op points at, as a .wasm port gets them: where its record holds their offset, and whether it writes them. */
+typedef struct HwBusData
+{
+    uint8_t* bytes;
+    uint32_t length;
+    uint8_t at;
+    uint8_t out;
+} HwBusData;
+
+/*
+ * An op of a bus of kind as a .wasm port's record says it: its length, and the bytes it points at (none, one or
+ * two: SPI's write and read); how many. The records are the programs' (i2c.c, spi.c, onewire.c read them).
+ */
+static uint32_t hw_bus_op_data(uint8_t kind, const void* at, uint32_t* length, HwBusData data[2])
+{
+    if (kind == HW_BUS_SPI)
+    {
+        const HwSpiOp* op = (const HwSpiOp*)at;
+        uint32_t count = 0U;
+        *length = op->length;
+        if (op->kind == HW_SPI_WRITE || op->kind == HW_SPI_TRANSFER)
+        {
+            data[count++] = (HwBusData){(uint8_t*)(uintptr_t)op->write, op->length, 4U, 0U};
+        }
+        if (op->kind == HW_SPI_READ || op->kind == HW_SPI_TRANSFER)
+        {
+            data[count++] = (HwBusData){op->read, op->length, 8U, 1U};
+        }
+        return count;
+    }
+    if (kind == HW_BUS_I2C)
+    {
+        const HwI2cOp* op = (const HwI2cOp*)at;
+        *length = op->length;
+        data[0] = (HwBusData){op->data, op->length, 4U, op->kind == HW_I2C_READ};
+        return 1U;
+    }
+    {
+        /* 1-Wire: whole bytes for the bit ops, none for a pull-up or a reset. */
+        const HwOneWireOp* op = (const HwOneWireOp*)at;
+        uint32_t bytes = op->kind == HW_ONEWIRE_WRITE || op->kind == HW_ONEWIRE_READ ? op->length
+                         : op->kind == HW_ONEWIRE_WRITE_BITS || op->kind == HW_ONEWIRE_READ_BITS ? (op->length + 7U) / 8U
+                                                                                                 : 0U;
+        *length = op->length;
+        data[0] = (HwBusData){op->data, bytes, 4U, op->kind == HW_ONEWIRE_READ || op->kind == HW_ONEWIRE_READ_BITS};
+        return bytes > 0U ? 1U : 0U;
+    }
+}
+
+static void hw_bus_put32(uint8_t* at, uint32_t value)
+{
+    at[0] = (uint8_t)value;
+    at[1] = (uint8_t)(value >> 8);
+    at[2] = (uint8_t)(value >> 16);
+    at[3] = (uint8_t)(value >> 24);
+}
+
+/*
+ * A .wasm port's transaction: the ops as records, as programs write them, each address the offset of its bytes
+ * in one buffer after the records (a read's bytes zeros); the call; what the port wrote copied back.
+ */
+static int hw_bus_lay_out(const HwBus* bus, const WmObject* port, uint32_t* args, uint32_t ops_at)
+{
+    const HwBusKind* kind = bus->kind;
+    uint32_t size = bus->count * kind->op_record;
+    uint32_t at = size;
+    uint32_t index = 0U;
+    uint32_t item = 0U;
+    uint32_t items = 0U;
+    uint32_t length = 0U;
+    uint8_t* buffer = NULL;
+    HwBusData data[2];
+    int status = 0;
+
+    /* Its size: the records, then every op's bytes. */
+    for (index = 0U; index < bus->count; ++index)
+    {
+        items = hw_bus_op_data(kind->kind, (const uint8_t*)bus->ops + index * kind->op_size, &length, data);
+        for (item = 0U; item < items; ++item)
+        {
+            if (size + data[item].length < size)
+            {
+                return -WM_EINVAL;
+            }
+            size += data[item].length;
+        }
+    }
+    if (size > 0U && (buffer = (uint8_t*)calloc(1U, size)) == NULL)
+    {
+        return -WM_ENOMEM;
+    }
+    for (index = 0U; index < bus->count; ++index)
+    {
+        const uint8_t* op = (const uint8_t*)bus->ops + index * kind->op_size;
+        uint8_t* record = buffer + index * kind->op_record;
+        items = hw_bus_op_data(kind->kind, op, &length, data);
+        hw_bus_put32(record, op[0]);
+        hw_bus_put32(record + kind->op_record - 4U, length);
+        for (item = 0U; item < items; ++item)
+        {
+            hw_bus_put32(record + data[item].at, at);
+            if (!data[item].out && data[item].length > 0U)
+            {
+                memcpy(buffer + at, data[item].bytes, data[item].length);
+            }
+            at += data[item].length;
+        }
+    }
+
+    wm_args_set_pointer(args + ops_at, buffer);
+    args[ops_at + WM_POINTER_CELLS] = size;
+    status = (int)wm_object_call(port, 0U, args);
+    /* Its buffers live only during the call: it cannot go on in the background. */
+    if (status == -WM_EINPROGRESS)
+    {
+        status = -WM_EBUS;
+    }
+
+    for (index = 0U, at = bus->count * kind->op_record; index < bus->count; ++index)
+    {
+        items = hw_bus_op_data(kind->kind, (const uint8_t*)bus->ops + index * kind->op_size, &length, data);
+        for (item = 0U; item < items; ++item)
+        {
+            if (data[item].out && data[item].length > 0U)
+            {
+                memcpy(data[item].bytes, buffer + at, data[item].length);
+            }
+            at += data[item].length;
+        }
+    }
+    free(buffer);
+    return status;
+}
+
+/* The port's own kind attaches it (it becomes its bus's port); then its transactions are laid out. */
+static int hw_bus_wasm_port_attach(WmEngine* engine, const WmPart* part)
+{
+    const WmObject* port = ((const HwBusWasmPort*)part)->port;
+    uint32_t index = 0U;
+    int status = 0;
+
+    if (port == NULL || port->part->attach == NULL)
+    {
+        return hw_part_result(engine, -WM_EINVAL);
+    }
+    for (index = 0U; index < HW_BUS_ONEWIRE && g_bus_registry.wasm_ports[index] != NULL; ++index)
+    {
+    }
+    if (index == HW_BUS_ONEWIRE)
+    {
+        return hw_part_result(engine, -WM_ELIMIT);
+    }
+    status = port->part->attach(engine, &port->part);
+    if (status == 0)
+    {
+        g_bus_registry.wasm_ports[index] = port;
+        g_bus_registry.lay_out = hw_bus_lay_out;
+    }
+    return status;
+}
+
+static int hw_bus_wasm_port_detach(WmEngine* engine, const WmPart* part)
+{
+    const WmObject* port = ((const HwBusWasmPort*)part)->port;
+    uint32_t index = 0U;
+    int status = port->part->detach != NULL ? port->part->detach(engine, &port->part) : 0;
+
+    for (index = 0U; status == 0 && index < HW_BUS_ONEWIRE; ++index)
+    {
+        if (g_bus_registry.wasm_ports[index] == port)
+        {
+            g_bus_registry.wasm_ports[index] = NULL;
+        }
+    }
+    return status;
+}
+
+const WmPartKind hw_bus_wasm_port = {.name = "bus port of a .wasm module", .attach = hw_bus_wasm_port_attach,
+                                     .detach = hw_bus_wasm_port_detach, .default_engine = 1};
 
 /* A finished transaction, to the trace. */
 static void hw_bus_report(const HwBus* bus, int status)

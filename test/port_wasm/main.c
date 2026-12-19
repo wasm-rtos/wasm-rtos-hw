@@ -8,7 +8,9 @@
  * uart driver (hw_uart_open, _write, _close) sees the same results, and the bytes each port took are
  * the same. Then a display port without fill (the library writes rows) and a pulse port whose receive
  * writes the caller's buffer (B): the display and pulse drivers see the same results, and each port's
- * memory (the frame; what it was sent) is the same.
+ * memory (the frame; what it was sent) is the same. Then an SPI port, whose transaction gets the ops in one
+ * call: the native one the library's array, the .wasm one (listed as hw_bus_wasm_port) them laid out in one
+ * buffer; the spi driver sees the same results, and each port's state is the same.
  *
  * Built with the devices (source/), single/hw_host_single.c and the interpreter's source/wm_*.c,
  * -I include and the interpreter's include/, -DHW_HAS_SYSTEM=0 (build.sh remakes ports.wasm.h).
@@ -270,6 +272,73 @@ static uint32_t drive_pulse(const WmObject* port, int32_t trace[24])
     return n + 4U;
 }
 
+/*
+ * The native SPI port, as spi.wat's: a flash that answers its JEDEC id to 9F, a device that answers each byte
+ * inverted to a transfer, a write of EE refused with -100; the delays counted, the last mode and frequency kept.
+ */
+static uint32_t g_spi_state[4]; /* delays, mode, frequency, command */
+
+static int64_t spi_transaction(const WmObject* self, uint32_t method, const uint32_t* args)
+{
+    static const uint8_t jedec[3] = {0xEF, 0x40, 0x18};
+    const HwSpiOp* ops = (const HwSpiOp*)wm_args_pointer(args + 4);
+    (void)self, (void)method;
+    g_spi_state[1] = args[1], g_spi_state[2] = args[2];
+    for (uint32_t i = 0U; i < args[3]; ++i)
+    {
+        if (ops[i].kind == HW_SPI_DELAY_US)
+        {
+            g_spi_state[0] += ops[i].length;
+            continue;
+        }
+        for (uint32_t j = 0U; j < ops[i].length; ++j)
+        {
+            if (ops[i].kind == HW_SPI_WRITE && ops[i].write[j] == 0xEE)
+                return -100;
+            if (ops[i].kind == HW_SPI_WRITE)
+                g_spi_state[3] = ops[i].write[j];
+            if (ops[i].kind == HW_SPI_READ)
+                ops[i].read[j] = g_spi_state[3] == 0x9FU && j < 3U ? jedec[j] : 0xFF;
+            if (ops[i].kind == HW_SPI_TRANSFER)
+                ops[i].read[j] = (uint8_t)~ops[i].write[j];
+        }
+    }
+    return 0;
+}
+
+static const WmMethodCall g_spi_calls[] = {spi_transaction, NULL};
+static const WmObject g_spi = {&hw_spi_port, g_spi_calls};
+
+/*
+ * The SPI client: the port listed (part), then the spi driver alone: the flash's id, a delay and a transfer into
+ * another buffer, a transfer in place, a refused write. Its statuses and every byte read go into trace.
+ */
+static uint32_t drive_spi(const WmPart* part, int32_t trace[32])
+{
+    static const uint8_t command = 0x9F, bad = 0xEE, out[4] = {1, 2, 3, 4};
+    uint8_t id[3] = {0, 0, 0}, in[4] = {0, 0, 0, 0}, both[2] = {0x10, 0x20};
+    HwSpiOp read_id[2] = {{HW_SPI_WRITE, &command, NULL, 1U}, {HW_SPI_READ, NULL, id, 3U}};
+    HwSpiOp transfer[2] = {{HW_SPI_DELAY_US, NULL, NULL, 5U}, {HW_SPI_TRANSFER, out, in, 4U}};
+    HwSpiOp in_place[1] = {{HW_SPI_TRANSFER, both, both, 2U}};
+    HwSpiOp refused[1] = {{HW_SPI_WRITE, &bad, NULL, 1U}};
+    uint32_t device = 0U, n = 0U;
+    if (wm_part_attach(part) != 0)
+        return 0U;
+    hw_single_enter(1U, NULL, NULL);
+    trace[n++] = hw_spi_open("spi0", 4, "", 0U, HW_SPI_CPHA | HW_SPI_CPOL, 1000000U, &device);
+    trace[n++] = hw_spi_transaction(device, read_id, 2U);
+    trace[n++] = id[0], trace[n++] = id[1], trace[n++] = id[2];
+    trace[n++] = hw_spi_transaction(device, transfer, 2U);
+    trace[n++] = in[0], trace[n++] = in[1], trace[n++] = in[2], trace[n++] = in[3];
+    trace[n++] = hw_spi_transaction(device, in_place, 1U);
+    trace[n++] = both[0], trace[n++] = both[1];
+    trace[n++] = hw_spi_transaction(device, refused, 1U);
+    hw_spi_close(device);
+    hw_single_leave(1U);
+    trace[n++] = wm_part_detach(part);
+    return n;
+}
+
 /* The uart client: the port attached, then the uart driver alone. */
 static uint32_t drive_uart(const WmObject* port, int32_t trace[16])
 {
@@ -425,6 +494,31 @@ int main(void)
               "the same client through the .wasm port: the same results, the same bytes taken");
         stop(&p);
         check(g_live == before, "the uart's store, module and instance freed, every byte back");
+    }
+
+    {
+        static const int32_t expected_spi[] = {0, 0, 0xEF, 0x40, 0x18, 0, 0xFE, 0xFD, 0xFC, 0xFB, 0, 0xEF, 0xDF, -100, 0};
+        int32_t native_spi[32], wasm_spi[32];
+        uint32_t wasm_state[4];
+        WmWasmObject spi;
+        HwBusWasmPort listed = {&hw_bus_wasm_port, NULL};
+        check(!hw_spi_add_bus("spi0", 0U, 20000000U), "an SPI bus");
+        native_count = drive_spi(&g_spi.part, native_spi);
+        check(native_count == WM_COUNT(expected_spi) && !memcmp(native_spi, expected_spi, sizeof(expected_spi)) &&
+                  g_spi_state[0] == 5U && g_spi_state[1] == 3U && g_spi_state[2] == 1000000U,
+              "the spi client through the native port: the id read, transfers, the refusal, one call a transaction");
+        before = g_live;
+        check(start(&p, spi_wasm, spi_wasm_len) && !wm_object_wasm(&spi, &hw_spi_port, p.instance, p.runtime) &&
+                  !spi.calls[HW_SPI_PORT_FINISH],
+              "a .wasm module's exports made an SPI port, without finish");
+        listed.port = &spi.object;
+        wasm_count = drive_spi(&listed.part, wasm_spi);
+        check(!wm_memory_read(wm_instance_memory(p.instance), 0U, wasm_state, sizeof(wasm_state)), "its state read");
+        check(wasm_count == native_count && !memcmp(wasm_spi, native_spi, native_count * sizeof(int32_t)) &&
+                  !memcmp(wasm_state, g_spi_state, sizeof(wasm_state)),
+              "the same client through the .wasm port listed as hw_bus_wasm_port: the same results and state");
+        stop(&p);
+        check(g_live == before, "the SPI port's store, module and instance freed, every byte back");
     }
 
     {
