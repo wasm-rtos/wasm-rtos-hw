@@ -43,17 +43,17 @@ int hw_display_add(const char* name, uint32_t display, const HwDisplayInfo* info
 int hw_input_add(const char* name, uint32_t device, const HwInputInfo* info);
 
 /* NULL removes the port; programs then get -WR_EUNSUPPORTED. */
-int hw_i2c_port_set(const HwI2cPort* port);
+int hw_i2c_port_set(const WmObject* port);
 
 /* -WM_EINUSE when the name or number is taken, -WM_ELIMIT past HW_I2C_MAX_BUSES. */
 int hw_i2c_add_bus(const char* name, uint32_t bus, uint32_t frequency_hz);
 
-int hw_spi_port_set(const HwSpiPort* port);
+int hw_spi_port_set(const WmObject* port);
 
 /* max_hz caps what programs ask for. */
 int hw_spi_add_bus(const char* name, uint32_t bus, uint32_t max_hz);
 
-int hw_onewire_port_set(const HwOneWirePort* port);
+int hw_onewire_port_set(const WmObject* port);
 
 /*
  * A bus on a pin is best registered under the pin's name ("gpio4"), which
@@ -258,7 +258,7 @@ struct HwBusKind
     uint8_t kind;         /* HW_BUS_I2C, HW_BUS_SPI or HW_BUS_ONEWIRE */
     uint8_t max;          /* buses */
     uint8_t device_max;   /* devices, ids 1 to device_max */
-    uint8_t op_record;    /* bytes of an op in program memory */
+    uint8_t op_record;    /* bytes of an op in program memory, and as a .wasm port gets it */
     uint16_t op_size;
     uint16_t bus_size;    /* its own bus, HwBus first */
     uint16_t ops_offset;  /* where the ops are in it */
@@ -285,6 +285,12 @@ HwBusDevice* hw_bus_device(const HwBusKind* kind, uint32_t id);
 int hw_bus_start(HwBus* bus, uint32_t device, uint32_t frequency_hz, uint32_t mode, uint32_t cs,
                       const void* ops, uint32_t count, uint8_t wait);
 void hw_bus_finish(HwBus* bus);
+/*
+ * The port's transaction (method 0) on bus's ops: args holds the cells before ops (ops_at of them) and room for
+ * the ops buffer (WM_POINTER_CELLS + 1). A native port gets the ops array; a .wasm one (hw_bus_wasm_port) them
+ * laid out in one buffer.
+ */
+int hw_bus_call_port(const HwBus* bus, const WmObject* port, uint32_t* args, uint32_t ops_at);
 void hw_bus_poll(const HwBusKind* kind);
 void hw_bus_finish_task(const HwBusKind* kind, uint32_t task_id);
 void hw_bus_shutdown(const HwBusKind* kind);

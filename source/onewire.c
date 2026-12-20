@@ -21,17 +21,13 @@ typedef struct HwOneWireDevice
     uint64_t rom;
 } HwOneWireDevice;
 
-/* No port: every function NULL, as a port cleared to zeros was. */
-static const HwOneWirePort hw_onewire_no_port;
-
 static struct
 {
     HwBus* buses[HW_ONEWIRE_MAX_BUSES];
     HwOneWireDevice devices[HW_ONEWIRE_MAX_DEVICES];
 } g_onewire;
-/* The port listed (it stays while attached), or the empty one: never NULL. A variable of its own, so the
- * state above stays zeros (.bss) and only this pointer has an initial value. */
-static const HwOneWirePort* g_onewire_port = &hw_onewire_no_port;
+/* The port listed (it stays while attached); NULL for none. */
+static const WmObject* g_onewire_port;
 
 /* A bus with room for a transfer's ops: the library's RESET and match ROM come first. */
 typedef struct HwOneWireBusState
@@ -74,14 +70,9 @@ static void hw_onewire_rom_bytes(uint64_t rom, uint8_t bytes[8])
     }
 }
 
-int hw_onewire_port_set(const HwOneWirePort* port)
+int hw_onewire_port_set(const WmObject* port)
 {
-    if (port == NULL)
-    {
-        g_onewire_port = &hw_onewire_no_port;
-        return 0;
-    }
-    if (port->transaction == NULL)
+    if (port != NULL && port->calls[0] == NULL)
     {
         return -WM_EINVAL;
     }
@@ -137,7 +128,7 @@ int hw_onewire_open(const char* bus_name, uint32_t length, uint64_t rom, uint32_
     uint8_t bytes[8];
     uint32_t index = 0U;
 
-    if (g_onewire_port == &hw_onewire_no_port)
+    if (g_onewire_port == NULL)
     {
         return -WM_EUNSUPPORTED;
     }
@@ -195,7 +186,7 @@ void hw_onewire_close(uint32_t id)
     bus = device->on.bus;
     memset(device, 0, sizeof(*device));
     /* A pull-up the program left on ends with it. */
-    if (((HwOneWireBusState*)bus)->powered && (g_onewire_port != &hw_onewire_no_port))
+    if (((HwOneWireBusState*)bus)->powered && g_onewire_port != NULL)
     {
         (void)hw_onewire_now(bus, NULL, 0U);
     }
@@ -214,7 +205,7 @@ int hw_onewire_transaction(uint32_t id, const HwOneWireOp* ops, uint32_t count)
     {
         return -WM_EINVAL;
     }
-    if (g_onewire_port == &hw_onewire_no_port)
+    if (g_onewire_port == NULL)
     {
         return -WM_EUNSUPPORTED;
     }
@@ -271,9 +262,16 @@ static int hw_onewire_triplet(HwBus* bus, uint8_t direction, uint8_t* out_bits)
     uint8_t bits = 0U;
     int status = 0;
 
-    if (g_onewire_port->triplet != NULL)
+    if (g_onewire_port->calls[HW_ONEWIRE_PORT_TRIPLET] != NULL)
     {
-        return g_onewire_port->triplet(g_onewire_port->context, bus->bus, direction, out_bits);
+        uint32_t args[2] = {bus->bus, direction};
+        int32_t answer = (int32_t)wm_object_call(g_onewire_port, HW_ONEWIRE_PORT_TRIPLET, args);
+        if (answer < 0)
+        {
+            return answer;
+        }
+        *out_bits = (uint8_t)answer;
+        return 0;
     }
     op.kind = HW_ONEWIRE_READ_BITS;
     op.data = &bits;
@@ -313,7 +311,7 @@ int hw_onewire_search(const char* bus_name, uint32_t length, HwOneWireSearch* st
     int status = 0;
 
     *out_found = 0U;
-    if (g_onewire_port == &hw_onewire_no_port)
+    if (g_onewire_port == NULL)
     {
         return -WM_EUNSUPPORTED;
     }
@@ -402,21 +400,23 @@ void hw_onewire_shutdown(void)
 {
     hw_bus_shutdown(&hw_onewire_kind);
     memset(&g_onewire, 0, sizeof(g_onewire));
-    g_onewire_port = &hw_onewire_no_port;
+    g_onewire_port = NULL;
 }
 
 /* ---- What bus.c asks of the kind ------------------------------------------- */
 
 static int hw_onewire_run(HwBus* bus)
 {
-    return g_onewire_port->transaction(g_onewire_port->context, bus->bus, ((HwOneWireBusState*)bus)->ops, bus->count);
+    uint32_t args[3U + WM_POINTER_CELLS] = {bus->bus, bus->count};
+    return hw_bus_call_port(bus, g_onewire_port, args, 2U);
 }
 
 static void hw_onewire_finish(HwBus* bus)
 {
-    if (g_onewire_port->finish != NULL)
+    uint32_t args[1] = {bus->bus};
+    if (g_onewire_port->calls[HW_ONEWIRE_PORT_FINISH] != NULL)
     {
-        g_onewire_port->finish(g_onewire_port->context, bus->bus);
+        (void)wm_object_call(g_onewire_port, HW_ONEWIRE_PORT_FINISH, args);
     }
 }
 
@@ -460,7 +460,7 @@ static uint8_t hw_onewire_restore_device(HwSystemStream* stream, HwBusDevice* de
 {
     (void)gone;
     ((HwOneWireDevice*)device)->rom = hw_host_system_get64(stream);
-    return bus != NULL && (g_onewire_port != &hw_onewire_no_port);
+    return bus != NULL && g_onewire_port != NULL;
 }
 #endif
 
@@ -619,13 +619,13 @@ const HwDriver hw_onewire_driver =
 
 static int hw_onewire_port_attach(WmEngine* engine, const WmPart* part)
 {
-    return hw_part_result(engine, hw_onewire_port_set((const HwOneWirePort*)part));
+    return hw_part_result(engine, hw_onewire_port_set((const WmObject*)part));
 }
 
 /* Only the port this part set: one attached since stays. */
 static int hw_onewire_port_detach(WmEngine* engine, const WmPart* part)
 {
-    return g_onewire_port == (const HwOneWirePort*)part ? hw_part_result(engine, hw_onewire_port_set(NULL)) : 0;
+    return g_onewire_port == (const WmObject*)part ? hw_part_result(engine, hw_onewire_port_set(NULL)) : 0;
 }
 
 static int hw_onewire_bus_part_attach(WmEngine* engine, const WmPart* part)
@@ -634,6 +634,10 @@ static int hw_onewire_bus_part_attach(WmEngine* engine, const WmPart* part)
     return hw_part_result(engine, hw_onewire_add_bus(p->name, p->bus));
 }
 
+static const WmMethod hw_onewire_port_methods[] = {
+    {"transaction", "i(iiB)"}, {"triplet", "i(ii)"}, {"finish", "v(i)"}};
 const WmPartKind hw_onewire_port = {.name = "1-wire port", .attach = hw_onewire_port_attach,
-                                    .detach = hw_onewire_port_detach, .default_engine = 1};
+                                    .detach = hw_onewire_port_detach, .default_engine = 1,
+                                    .methods = hw_onewire_port_methods,
+                                    .method_count = WM_COUNT(hw_onewire_port_methods)};
 const WmPartKind hw_onewire_bus = {.name = "1-wire bus", .attach = hw_onewire_bus_part_attach, .default_engine = 1};

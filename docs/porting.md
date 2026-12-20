@@ -87,15 +87,25 @@ loop report it.
 List the I2C and SPI buses of the device profile with their speed and
 move bytes through a port. The library lends devices on them to programs,
 checks every transaction and drives SPI chip selects through the GPIO port,
-so the port gets whole transactions: a list of ops with the program's
-buffers (or the library's copies of them, when the program's memory is
-paged), valid until the transaction ends. A trace hook sees every finished
+so the port gets whole transactions, one call each: a list of ops with the
+program's buffers (or the library's copies of them, when the program's
+memory is paged), valid until the transaction ends. A port is an object
+(`wm.h`, `WmObject`) whose `transaction` method takes the bus, what the
+bus needs, the count and the ops array. A trace hook sees every finished
 transaction, for logs and bus analyzers.
 
 ```c
-static const HwI2cPort i2c = { &hw_i2c_port, NULL, board_i2c_transaction, NULL };
+static int64_t board_i2c_transaction(const WmObject* self, uint32_t method, const uint32_t* args)
+{
+    uint32_t bus = args[0], address = args[1], hz = args[2], count = args[3];
+    const HwI2cOp* ops = wm_args_pointer(args + 4);
+    return i2c_run(bus, address, hz, ops, count);
+}
+static const WmMethodCall i2c_calls[] = { board_i2c_transaction, NULL };
+static const WmObject i2c = { &hw_i2c_port, i2c_calls };
 static const HwI2cBus i2c0 = { &hw_i2c_bus, "i2c0", 0, 400000 };
-static const HwSpiPort spi = { &hw_spi_port, NULL, board_spi_transaction, NULL };  /* synchronous: no finish */
+static const WmMethodCall spi_calls[] = { board_spi_transaction, NULL };   /* synchronous: no finish */
+static const WmObject spi = { &hw_spi_port, spi_calls };
 static const HwSpiBus spi0 = { &hw_spi_bus, "spi0", 2, 40000000 };
 static const HwPin lcd_cs = { &hw_pin, "lcd-cs", 5, HW_GPIO_CAN_OUTPUT, 0 };
 static const HwBusTracer tracer = { &hw_bus_tracer, log_transaction, NULL };
@@ -115,15 +125,31 @@ calls the port's `finish`, which returns once the transfer is over and
 reported.
 
 ```c
-static int      lcd_spi_transaction(void* context, uint32_t bus, uint32_t mode, uint32_t hz,
-                                    const HwSpiOp* ops, uint32_t count)
+static int64_t lcd_spi_transaction(const WmObject* self, uint32_t method, const uint32_t* args)
 {
-    start_dma(bus, mode, hz, ops, count);    /* the ops and buffers stay valid until the end */
+    start_dma(args[0], args[1], args[2], wm_args_pointer(args + 4), args[3]);   /* ops and buffers stay valid */
     return -WM_EINPROGRESS;
 }
 
 void IRAM_ATTR spi_dma_done_isr(void) { hw_bus_complete(HW_BUS_SPI, 2, 0); }
-static void lcd_spi_finish(void* context, uint32_t bus) { wait_for_dma_done(bus); }
+static int64_t lcd_spi_finish(const WmObject* self, uint32_t method, const uint32_t* args)
+{
+    wait_for_dma_done(args[0]);
+    return 0;
+}
+```
+
+A bus port can also be a .wasm module (`wm_object_wasm`), loaded from
+flash or an SD card: list it through `HwBusWasmPort`. Its memory is its
+own, so pointers mean nothing there: it gets each transaction laid out in
+one buffer, the ops as records the way programs write them (an address is
+an offset in the buffer), then their bytes. What it reads it writes where
+its op points in the buffer; the library copies that back. It never works
+in the background.
+
+```c
+static WmWasmObject sd_spi;   /* wm_object_wasm(&sd_spi, &hw_spi_port, instance, runtime) */
+static const HwBusWasmPort spi = { &hw_bus_wasm_port, &sd_spi.object };
 ```
 
 ## Analog inputs, PWM and serial ports
@@ -192,7 +218,8 @@ returns `-WM_EUNSUPPORTED` for power ops; no presence pulse is
 `-WM_ENACK`.
 
 ```c
-static const HwOneWirePort onewire = { &hw_onewire_port, NULL, board_onewire_transaction, board_onewire_triplet, NULL };
+static const WmMethodCall onewire_calls[] = { board_onewire_transaction, board_onewire_triplet, NULL };
+static const WmObject onewire = { &hw_onewire_port, onewire_calls };
 static const HwOneWireBus ow = { &hw_onewire_bus, "gpio4", 4 };  /* Arduino's OneWire(4) finds it by the pin's name */
 ```
 
